@@ -607,6 +607,8 @@ class LeproCloudLight(LightEntity):
 
         if requested is not None:
             datapoint, value, _ = requested
+            if datapoint == "d50" and requested_name not in self._cloud_scene_entries:
+                value = self._checked_pattern(value)
             numeric_scene = None
             values.update({DP_WORK_MODE: 2, datapoint: value})
             # The app sends scene brightness separately only for d50 RGBIC

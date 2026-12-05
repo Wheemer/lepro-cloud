@@ -221,6 +221,19 @@ def test_play_pattern_refuses_a_pattern_for_a_different_length() -> None:
     assert coordinator.commands == []
 
 
+def test_saved_effect_rechecks_led_count_before_playback() -> None:
+    entity, coordinator = _e1_light()
+    asyncio.run(entity.async_save_effect("Roof", E1_60_SAMPLES["red_steady"]))
+    coordinator.states["light-1"]["d53"] = 30
+
+    with pytest.raises(
+        ServiceValidationError, match="covers 60 LEDs but the light has 30"
+    ):
+        asyncio.run(entity.async_turn_on(effect="Roof (HA)"))
+
+    assert coordinator.commands == []
+
+
 def test_saved_effect_joins_the_effect_list_marked_ha_and_plays() -> None:
     entity, coordinator = _e1_light()
     pattern = E1_60_SAMPLES["red_off_blue"]
