@@ -200,7 +200,7 @@ def test_non_e1_lights_do_not_offer_custom_patterns() -> None:
         device={"type": 1, "series": "S1-5", "_color_picker": "diy"}
     )
     assert entity.extra_state_attributes is None
-    with pytest.raises(ServiceValidationError, match="only available for E1"):
+    with pytest.raises(ServiceValidationError, match="only available for E1 or EE1"):
         asyncio.run(entity.async_play_pattern(E1_60_SAMPLES["red_steady"]))
     assert coordinator.commands == []
 
@@ -410,11 +410,14 @@ E1_DEVICES = {
 }
 
 
-def _effect_controls() -> tuple[Any, Any, Any, Any]:
+def _effect_controls(series: str = "E1-60") -> tuple[Any, Any, Any, Any]:
     effects, _disk = _load_custom_effects(None)
     asyncio.run(effects.async_load())
     coordinator = FakeCoordinator()
-    coordinator.devices = dict(E1_DEVICES)
+    coordinator.devices = {
+        **E1_DEVICES,
+        "eaves": {**E1_DEVICES["eaves"], "series": series},
+    }
     coordinator.custom_effects = effects
     entry = types.SimpleNamespace(runtime_data=coordinator)
     added: dict[str, list[Any]] = {}
@@ -550,3 +553,75 @@ def test_deleting_from_the_picker_updates_the_lights_effect_list() -> None:
 
     assert light.effect_list in (None, [])
     assert light.write_count > writes
+
+
+# Outputs from executing diyValueCenterSide in the APK's x86-64 libiot-core.so.
+EE1_SIDE_IN = (
+    "#V:021428000000003C2800000000;"
+    "#I00:N01:P10002FF000000FF00F210002000F0005U3V300264007EE1;"
+    "#I01:N01:P100010000FFF2100010028U3V300164007EE1;"
+)
+EE1_CENTRE_OUT = (
+    "#V:021428000000003C2800000000;"
+    "#I00:N01:P10002FF000000FF00F210002000F0005U3V300164007EE1;"
+    "#I01:N01:P100010000FFF2100010028U3V300264007EE1;"
+)
+
+
+@pytest.mark.parametrize(
+    ("motion", "payload"),
+    [("centre_out", EE1_CENTRE_OUT), ("side_in", EE1_SIDE_IN)],
+)
+def test_ee1_builder_matches_apk_native_encoder(motion: str, payload: str) -> None:
+    patterns = _load_module("patterns")
+    assert (
+        patterns.build_ee1_pattern(
+            [("FF0000", 15), ("00FF00", 5)], [("0000FF", 40)], motion=motion
+        )
+        == payload
+    )
+    assert patterns.ee1_pattern_length(payload) == 60
+
+
+def test_ee1_play_save_and_delete() -> None:
+    store, coordinator, picker, delete = _effect_controls("EE1-60")
+    coordinator.states["eaves"] = {"d53": "60", "d1": 1, "d2": 2}
+    light = _load_module("light").LeproCloudLight(
+        coordinator, "eaves", coordinator.devices["eaves"]
+    )
+    light.hass = FakeHass()
+    assert light.extra_state_attributes["led_count"] == 60
+    asyncio.run(light.async_play_pattern(EE1_SIDE_IN, brightness_pct=40))
+    asyncio.run(light.async_save_effect("Roof", EE1_SIDE_IN, brightness_pct=40))
+    assert light.effect_list == picker.options == ["Roof (HA)"]
+    asyncio.run(light.async_turn_on(effect="Roof (HA)"))
+    command = ("eaves", {"d1": 1, "d2": 2, "d50": EE1_SIDE_IN, "d52": 400})
+    assert coordinator.commands == [command, command]
+    asyncio.run(picker.async_select_option("Roof (HA)"))
+    asyncio.run(delete.async_press())
+    assert light.effect_list is None
+    assert picker.options == []
+    assert store.effects("eaves") == {}
+    assert coordinator.commands == [command, command]
+
+
+@pytest.mark.parametrize("reported", [None, 0, 59, 75])
+def test_ee1_refuses_unverified_or_mismatched_coverage(reported) -> None:
+    light, coordinator = _e1_light({"d53": reported}, device={**E1, "series": "EE1-60"})
+    with pytest.raises(ServiceValidationError):
+        asyncio.run(light.async_play_pattern(EE1_SIDE_IN))
+    with pytest.raises(ServiceValidationError):
+        asyncio.run(light.async_save_effect("Roof", EE1_SIDE_IN))
+    assert coordinator.commands == []
+    assert light.effect_list is None
+
+
+def test_ee1_checks_header_and_refuses_e1_white_patterns() -> None:
+    light, coordinator = _e1_light(device={**E1, "series": "EE1-60"})
+    with pytest.raises(ServiceValidationError, match="section lengths"):
+        asyncio.run(
+            light.async_play_pattern(EE1_SIDE_IN.replace("#V:0214", "#V:0215"))
+        )
+    with pytest.raises(ServiceValidationError, match="require RGB"):
+        asyncio.run(light.async_play_pattern(E1_60_SAMPLES["white_dots"]))
+    assert coordinator.commands == []

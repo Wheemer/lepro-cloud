@@ -1,4 +1,4 @@
-"""Button platform: delete an effect saved in Home Assistant on E1 eaves lights."""
+"""Button platform: delete an effect saved in Home Assistant on E1 and EE1 eaves lights."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up a delete button for each E1 eaves light."""
+    """Set up a delete button for each supported eaves light."""
     coordinator: LeproCoordinator = entry.runtime_data
     store = getattr(coordinator, "custom_effects", None)
     if store is None:

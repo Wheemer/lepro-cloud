@@ -1,4 +1,4 @@
-"""Select platform: choose an effect saved in Home Assistant on E1 eaves lights."""
+"""Select platform: choose an effect saved in Home Assistant on E1 and EE1 eaves lights."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up a saved-effect picker for each E1 eaves light."""
+    """Set up a saved-effect picker for each supported eaves light."""
     coordinator: LeproCoordinator = entry.runtime_data
     store = getattr(coordinator, "custom_effects", None)
     if store is None:
