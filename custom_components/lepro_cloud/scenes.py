@@ -101,7 +101,7 @@ def saved_brightness(scene: dict[str, Any], family: str | None) -> int:
 
 
 def merge_scenes(*sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Later source replaces the same identity; names are not identities."""
+    """Prefer the APK scene primary key over the pagination cursor."""
     merged: dict[str, dict[str, Any]] = {}
     for source in sources:
         for scene in source:
@@ -110,7 +110,7 @@ def merge_scenes(*sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
             identifier = next(
                 (
                     f"{key}:{scene[key]}"
-                    for key in ("cid", "sid")
+                    for key in ("id", "cid", "sid")
                     if scene.get(key) not in (None, "", 0, "0")
                 ),
                 None,

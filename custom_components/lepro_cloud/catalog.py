@@ -5,9 +5,15 @@ Sources: config_response.json; BasicEffectBulbLampAdapter.java:55-70.
 Only complete ordinary-scene presets are included; editor/rhythm modes are not.
 """
 
-# series_response.json contains both legacy and current E1-30 product IDs.
+# series_response.json lists the E1 product IDs by model length.
 # These are product identities, not device IDs or reported LED counts.
-E1_PRODUCT_SERIES = {68: "E1-30", 115: "E1-30"}
+E1_PRODUCT_SERIES = {
+    68: "E1-30",
+    69: "E1-60",
+    70: "E1-90",
+    115: "E1-30",
+    116: "E1-60",
+}
 
 # RemoteErrorCode.java: fixed diagnostic labels; no vendor messages are logged.
 APK_ERROR_CODES = {

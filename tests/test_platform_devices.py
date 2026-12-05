@@ -10,6 +10,8 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 PACKAGE_PATH = Path(__file__).resolve().parents[1] / "custom_components" / "lepro_cloud"
 
 
@@ -641,7 +643,10 @@ def test_numeric_favorites_use_named_brightness_and_survive_dimming() -> None:
     assert entity.effect == "Mid"
 
 
-def test_group_favorites_load_and_play_for_compatible_light_members() -> None:
+@pytest.mark.parametrize("group_source", ["paged", "embedded", "embedded_page_error"])
+def test_group_favorites_load_and_play_for_compatible_light_members(
+    group_source: str,
+) -> None:
     client = _load_module("client")
     light = _load_module("light")
     api = client.LeproApi.__new__(client.LeproApi)
@@ -652,7 +657,7 @@ def test_group_favorites_load_and_play_for_compatible_light_members() -> None:
     co.devices = {
         did: {"did": did, "type": 1, "series": series, "_family_ids": ["home"]}
         for did, series in (
-            ("one", "S1-30"),
+            ("one", "E1-60"),
             ("two", "S1-5"),
             ("bulb", "B1"),
             ("ceiling", "T1"),
@@ -667,7 +672,15 @@ def test_group_favorites_load_and_play_for_compatible_light_members() -> None:
     }
     calls = []
     membership_removed = False
-    pattern = "N01:P1000100FF00F210001001EU3V3000640000E1;"
+    pattern = "N01:P1000100FF00F210001003CU3V3000640000E1;"
+
+    favorite = {
+        "cid": 1,
+        "name": "Group favorite",
+        "striplight": {"dp": "d50", "res": pattern},
+        "smartbulb": {"dp": "d5", "res": "007801F403E8"},
+        "d5": {"dp": "d50", "res": pattern},
+    }
 
     async def request(method, path):
         assert method == "GET"
@@ -680,6 +693,7 @@ def test_group_favorites_load_and_play_for_compatible_light_members() -> None:
                 "list": [
                     {
                         "gid": "group",
+                        "scenes": [] if group_source == "paged" else [favorite],
                         "devicesInfo": [
                             {"did": did}
                             for did in ("one", "two", "bulb", "ceiling", "plug")
@@ -689,24 +703,18 @@ def test_group_favorites_load_and_play_for_compatible_light_members() -> None:
                 ]
             }
         if "/gid/group/cid/0/limit/6/" in path:
-            return {
-                "list": [
-                    {
-                        "cid": 1,
-                        "name": "Group favorite",
-                        "striplight": {"dp": "d50", "res": pattern},
-                        "smartbulb": {"dp": "d5", "res": "007801F403E8"},
-                        "d5": {"dp": "d50", "res": pattern},
-                    }
-                ]
-            }
+            if group_source == "embedded_page_error":
+                raise client.LeproApiError("group scene request unavailable")
+            return {"list": [favorite] if group_source == "paged" else []}
         assert "/did/" in path or "/gid/group/cid/1/limit/6/" in path
         return {"list": []}
 
     api._request = request
     asyncio.run(co._load_device_scenes())
     assert sum("/group/list/" in path for path in calls) == 1
-    assert sum("/gid/group/" in path for path in calls) == 2
+    assert sum("/gid/group/" in path for path in calls) == (
+        2 if group_source == "paged" else 1
+    )
     assert not any("/gid/unrelated/" in path for path in calls)
     controls = FakeCoordinator()
     for did in ("one", "two"):
@@ -735,7 +743,122 @@ def test_group_favorites_load_and_play_for_compatible_light_members() -> None:
     assert co.devices["two"]["scenes"] == []
 
 
-def test_s1_device_favorites_survive_a_later_page_failure() -> None:
+def test_e1_60_direct_favorites_keep_distinct_scene_ids_at_same_cursor() -> None:
+    client = _load_module("client")
+    light = _load_module("light")
+    api = client.LeproApi.__new__(client.LeproApi)
+    co = client.LeproCoordinator.__new__(client.LeproCoordinator)
+    co.api = api
+    co.effect_types = {}
+    device = {"did": "eaves", "series": "E1-60", "type": 1, "_family_ids": ["home"]}
+    co.devices = {"eaves": device}
+    pattern = "N01:P10002FF00000000FFF210002001E001EU3V3100640000E3007EC2O6007E;"
+    favorite = {
+        "id": 101,
+        "cid": 7,
+        "name": "Direct favorite",
+        "striplight": {"dp": "d50", "res": pattern},
+    }
+    incompatible = {
+        "id": 102,
+        "cid": 7,
+        "smartbulb": {"dp": "d5", "res": "007801F403E8"},
+    }
+
+    async def request(method, path):
+        assert method == "GET"
+        if "/v3/scene/list/fid/home/did/eaves/cid/0/limit/6/" in path:
+            return {"list": [favorite, incompatible]}
+        assert (
+            "/v3/scene/list/fid/home/did/eaves/cid/7/limit/6/" in path
+            or "/group/list/fid/home/" in path
+        )
+        return {"list": []}
+
+    api._request = request
+    asyncio.run(co._load_device_scenes())
+    controls = FakeCoordinator()
+    entity = light.LeproCloudLight(controls, "eaves", device)
+    entity.hass = FakeHass()
+    assert entity.effect_list == ["Direct favorite"]
+    asyncio.run(entity.async_turn_on(effect="Direct favorite"))
+    assert controls.commands[-1] == (
+        "eaves",
+        {"d1": 1, "d2": 2, "d50": pattern, "d52": 1000},
+    )
+
+
+@pytest.mark.parametrize(
+    ("first_cursor", "remote_effect"),
+    [
+        (7, "striplight"),
+        ("7", "striplight"),
+        (7.0, "striplight"),
+        ("7.0", "striplight"),
+        ("7e0", "striplight"),
+        (7, "null"),
+    ],
+)
+def test_e1_60_direct_favorite_on_later_page(
+    first_cursor: float | str, remote_effect: str
+) -> None:
+    client = _load_module("client")
+    light = _load_module("light")
+    api = client.LeproApi.__new__(client.LeproApi)
+    co = client.LeproCoordinator.__new__(client.LeproCoordinator)
+    co.api = api
+    co.effect_types = {}
+    device = {"did": "eaves", "series": "E1-60", "type": 1, "_family_ids": ["home"]}
+    co.devices = {"eaves": device}
+    pattern = "N01:P10002FF00000000FFF210002001E001EU3V3100640000E3007EC2O6007E;"
+    favorite = {
+        "id": 102,
+        "cid": 8,
+        "name": "Direct favorite",
+        "striplight": {"dp": "d50", "res": pattern},
+    }
+    cursors = []
+
+    async def request(method, path):
+        assert method == "GET"
+        if "/group/list/fid/home/" in path:
+            return {"list": []}
+        prefix = "/v3/scene/list/fid/home/did/eaves/cid/"
+        assert path.startswith(prefix)
+        cursor = int(path.removeprefix(prefix).split("/")[0])
+        cursors.append(cursor)
+        return {
+            "list": {
+                0: [{"id": 101, "cid": first_cursor}],
+                7: [favorite],
+                8: [],
+            }[cursor]
+        }
+
+    async def product_configs():
+        return [{"series": "E1-60", "colorPicker": "diyEaves", "effect": remote_effect}]
+
+    async def load():
+        await co._load_product_configs()
+        await co._load_device_scenes()
+
+    api._request = request
+    api.async_product_configs = product_configs
+    asyncio.run(load())
+    assert cursors == [0, 7, 8]
+    controls = FakeCoordinator()
+    controls.effect_types = co.effect_types
+    entity = light.LeproCloudLight(controls, "eaves", device)
+    entity.hass = FakeHass()
+    assert entity.effect_list == ["Direct favorite"]
+    asyncio.run(entity.async_turn_on(effect="Direct favorite"))
+    assert controls.commands[-1] == (
+        "eaves",
+        {"d1": 1, "d2": 2, "d50": pattern, "d52": 1000},
+    )
+
+
+def test_strip_device_favorites_survive_a_later_page_failure() -> None:
     client = _load_module("client")
     light = _load_module("light")
     api = client.LeproApi.__new__(client.LeproApi)
@@ -747,6 +870,14 @@ def test_s1_device_favorites_survive_a_later_page_failure() -> None:
         did: {"did": did, "type": 1, "series": series, "_family_ids": ["home"]}
         for did, series in (("one", "S1-30"), ("two", "S1-5"))
     }
+    for product_id in (69, 70, 116):
+        did = str(product_id)
+        co.devices[did] = {
+            "did": did,
+            "type": 1,
+            "proId": product_id,
+            "_family_ids": ["home"],
+        }
     pattern = "N01:P1000100FF00F210001001EU3V3000640000E1;"
     calls = []
 
