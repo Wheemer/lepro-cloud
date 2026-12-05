@@ -1,8 +1,8 @@
-"""Button platform: delete an effect saved in Home Assistant on E1 and EE1 eaves lights."""
+"""Buttons for saved eaves effects and TV screen sync."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
@@ -13,9 +13,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .client import LeproCoordinator
 from .const import DOMAIN
-from .custom_effects import CustomEffects
-from .device import device_info, is_light
+from .device import device_info, is_light, product_series
 from .patterns import supports_custom_patterns
+from .protocol import DP_WORK_MODE, WORK_MODE_SCREEN_SYNC
+
+if TYPE_CHECKING:
+    from .custom_effects import CustomEffects
 
 
 async def async_setup_entry(
@@ -23,16 +26,57 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up a delete button for each supported eaves light."""
+    """Set up buttons for supported light models."""
     coordinator: LeproCoordinator = entry.runtime_data
     store = getattr(coordinator, "custom_effects", None)
-    if store is None:
-        return
-    async_add_entities(
-        LeproCloudDeleteSavedEffectButton(store, did, device)
-        for did, device in coordinator.devices.items()
-        if is_light(device) and supports_custom_patterns(device)
-    )
+    entities: list[ButtonEntity] = []
+    for did, device in coordinator.devices.items():
+        if not is_light(device):
+            continue
+        if product_series(device) == "STV1":
+            entities.append(LeproCloudScreenSyncButton(coordinator, did, device))
+        elif store is not None and supports_custom_patterns(device):
+            entities.append(LeproCloudDeleteSavedEffectButton(store, did, device))
+    if entities:
+        async_add_entities(entities)
+
+
+class LeproCloudScreenSyncButton(ButtonEntity):
+    """Start TV screen sync on an STV1 backlight."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Start screen sync"
+    _attr_icon = "mdi:television-ambient-light"
+    _attr_should_poll = False
+
+    def __init__(
+        self, coordinator: LeproCoordinator, device_id: str, device: dict[str, Any]
+    ) -> None:
+        self.coordinator = coordinator
+        self.device_id = device_id
+        self._attr_unique_id = f"{DOMAIN}_{device_id}_screen_sync"
+        self._attr_device_info = device_info(device, device_id, "Lepro TV Light Strip")
+
+    async def async_added_to_hass(self) -> None:
+        """Follow changes to device availability."""
+        self.async_on_remove(self.coordinator.listen(self._async_device_updated))
+
+    def _async_device_updated(self, did: str) -> None:
+        if did == self.device_id:
+            self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        """Return whether the TV backlight can receive a command."""
+        return self.coordinator.device_available(self.device_id)
+
+    async def async_press(self) -> None:
+        """Send the APK's DpStvPlay command."""
+        await self.hass.async_add_executor_job(
+            self.coordinator.command,
+            self.device_id,
+            {DP_WORK_MODE: WORK_MODE_SCREEN_SYNC},
+        )
 
 
 class LeproCloudDeleteSavedEffectButton(ButtonEntity):

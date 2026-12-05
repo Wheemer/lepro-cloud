@@ -27,7 +27,7 @@ Control your Lepro devices alongside the rest of your home: adjust lighting, sel
 - ✏️ **Custom eaves patterns** — Play or save your own patterns on E1 and EE1 eaves lights; saved patterns join the Effect selector.
 - 🌈 **Effect brightness** — Adjust brightness while retaining the active supported pattern.
 - 🔌 **Smart plugs** — Outlet control, with Button Lock, Power Memory and Indicator Light settings for P1 plugs.
-- 📺 **TV backlights** — Lighting and saved effects, plus Status LED and Auto-Toggle Lights settings.
+- 📺 **TV backlights** — Lighting and saved effects, plus a **Start screen sync** button and Status LED and Auto-Toggle Lights settings.
 - 📡 **Cloud connection status** — A diagnostic connectivity entity for each supported device, based on Lepro's reported online state.
 - 🔄 **Account recovery** — Automatic session maintenance and Home Assistant reauthentication when authorization is rejected or revoked.
 
@@ -51,7 +51,7 @@ Compatible saved effects retain their complete pattern payload. Controls follow 
 
 **TB1, TB1-PRO and TB2** have product-specific scene handling. TB1-family saved multipart patterns are retained when selected from Home Assistant.
 
-**STV1** TV backlights expose lighting controls and compatible saved effects, with additional Status LED and Auto-Toggle Lights switches.
+**STV1** TV backlights expose lighting controls and compatible saved effects, with a **Start screen sync** button and additional Status LED and Auto-Toggle Lights switches. Use the button in automations with the **Button: Press** action.
 
 ### Smart plugs
 
