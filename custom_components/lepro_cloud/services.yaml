@@ -1,0 +1,53 @@
+play_pattern:
+  target:
+    entity:
+      integration: lepro_cloud
+      domain: light
+  fields:
+    pattern:
+      required: true
+      example: "N01:P10001FF0000F210001003CU3V3000640000E1;"
+      selector:
+        text:
+    brightness_pct:
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+
+save_effect:
+  target:
+    entity:
+      integration: lepro_cloud
+      domain: light
+  fields:
+    name:
+      required: true
+      example: "Christmas"
+      selector:
+        text:
+    pattern:
+      required: true
+      example: "N01:P10002FF000000FF00F210002001E001EU3V3000640000E1;"
+      selector:
+        text:
+    brightness_pct:
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+
+delete_effect:
+  target:
+    entity:
+      integration: lepro_cloud
+      domain: light
+  fields:
+    name:
+      required: true
+      example: "Christmas"
+      selector:
+        text:

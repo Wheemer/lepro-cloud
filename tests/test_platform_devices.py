@@ -47,6 +47,9 @@ def _install_platform_import_stubs() -> None:
     homeassistant_core = types.ModuleType("homeassistant.core")
     homeassistant_core.HomeAssistant = object
 
+    homeassistant_exceptions = types.ModuleType("homeassistant.exceptions")
+    homeassistant_exceptions.ServiceValidationError = ServiceValidationError
+
     entity = types.ModuleType("homeassistant.helpers.entity")
     entity.EntityCategory = types.SimpleNamespace(CONFIG="config")
     entity_platform = types.ModuleType("homeassistant.helpers.entity_platform")
@@ -79,6 +82,7 @@ def _install_platform_import_stubs() -> None:
     sys.modules["homeassistant.components.switch"] = switch_component
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules["homeassistant.core"] = homeassistant_core
+    sys.modules["homeassistant.exceptions"] = homeassistant_exceptions
     sys.modules.setdefault(
         "homeassistant.helpers", types.ModuleType("homeassistant.helpers")
     )
@@ -109,6 +113,10 @@ def _load_module(name: str) -> Any:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+class ServiceValidationError(Exception):
+    """Stand-in for Home Assistant's user-facing action error."""
 
 
 class RecordingEntity:

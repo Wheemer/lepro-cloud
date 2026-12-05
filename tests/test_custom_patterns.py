@@ -1,0 +1,350 @@
+"""Native E1 eaves patterns: grammar, LED count, actions and saved effects.
+
+The pattern samples are favourites saved by the Lepro app on an E1-60
+(firmware 2.3.18) and returned by Lepro Cloud's scene list. Import stubs only;
+no Home Assistant instance, vendor account or device.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import types
+from typing import Any
+
+import pytest
+from test_platform_devices import (
+    FakeCoordinator,
+    FakeHass,
+    ServiceValidationError,
+    _load_module,
+)
+
+E1_60_SAMPLES = {
+    "white_dots": (
+        "N01:P40011ffff00ffffff00ffffff00ffffff00ffffff00ffffff00ffffff00ffffff00"
+        "ffffffF210011000100010001000100010001000100010008000C000200080002000A"
+        "000200050003U3V3000640000E1;"
+    ),
+    "dim_white": "N01:P40001ffffF210001003CU3V3000640000E1;",
+    "bright_white": "N01:P10001FFFFFFF210001003CU3V3000640000E1;",
+    "red_steady": "N01:P10001FF0000F210001003CU3V3000640000E1;",
+    "red_breathe": "N01:P10001FF0000F210001003CU3V3000640000E4007E0000007E1664;",
+    "red_leftward": "N01:P10001FF0000F210001003CU3V300164007EE1;",
+    "red_leftward_74": "N01:P10001FF0000F210001003CU3V300164004AE1;",
+    "red_off_blue": ("N01:P10003FF00000000002800FFF210003000A0028000AU3V3000640000E1;"),
+    "one_red": "N01:P10002FF0000000000F2100020001003BU3V3000640000E1;",
+    "rgb_then_off": (
+        "N01:P10004FF000000FF1C1200FF000000F2100040001000100010039U3V3000640000E1;"
+    ),
+    "warm_white": "N01:P40001ff56F210001003CU3V3000640000E1;",
+    "red_gradient": "N01:P10001FF0000F210001003CU3V3100640000E3007EC2O6007E;",
+    "red_rightward": "N01:P10001FF0000F210001003CU3V300264007EE1;",
+    "red_circle": "N01:P10001FF0000F210001003CU3V3100640000E1C2O6007E;",
+    "red_leftward_slowest": "N01:P10001FF0000F210001003CU3V3001641000E1;",
+    "red_leftward_fastest": "N01:P10001FF0000F210001003CU3V3001640040E1;",
+    "rgb_leftward": (
+        "N01:P10004FF00001900FF00FF00000000F2100040001000100010039U3V3001640040E1;"
+    ),
+}
+
+E1 = {"type": 1, "series": "E1-60", "_color_picker": "diyEaves"}
+
+
+@pytest.mark.parametrize("name", sorted(E1_60_SAMPLES))
+def test_every_app_saved_pattern_parses_and_rebuilds_byte_for_byte(name: str) -> None:
+    patterns = _load_module("patterns")
+    value = E1_60_SAMPLES[name]
+
+    parsed = patterns.parse_pattern(value)
+
+    assert parsed.led_count == 60
+    rebuilt = patterns.build_pattern(
+        list(zip(parsed.colours, parsed.lengths)),
+        kind=parsed.kind,
+        motion=parsed.motion,
+        speed=parsed.speed or patterns.DEFAULT_SPEED,
+    )
+    assert rebuilt == value
+
+
+def test_parsed_motion_and_speed_follow_the_app_modes() -> None:
+    patterns = _load_module("patterns")
+    expected = {
+        "red_steady": ("steady", None),
+        "red_breathe": ("breathe", 0x7E),
+        "red_leftward_74": ("leftward", 0x4A),
+        "red_rightward": ("rightward", 0x7E),
+        "red_gradient": ("gradient", 0x7E),
+        "red_circle": ("circle", 0x7E),
+        "red_leftward_slowest": ("leftward", 0x1000),
+        "red_leftward_fastest": ("leftward", 0x40),
+    }
+    for name, (motion, speed) in expected.items():
+        parsed = patterns.parse_pattern(E1_60_SAMPLES[name])
+        assert (parsed.motion, parsed.speed) == (motion, speed), name
+    white = patterns.parse_pattern(E1_60_SAMPLES["warm_white"])
+    assert white.kind == "white" and white.colours == ("ff56",)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "",
+        "T01:M05P5000100FF0000B6L0010R0000S0000T0000;",
+        # Colour count says 2, one colour supplied.
+        "N01:P10002FF0000F210002001E001EU3V3000640000E1;",
+        # Length count differs from colour count.
+        "N01:P10001FF0000F210002001E001EU3V3000640000E1;",
+        # Zero-length run.
+        "N01:P10001FF0000F2100010000U3V3000640000E1;",
+        # Unknown motion.
+        "N01:P10001FF0000F210001003CU3V3999E1;",
+        # Speed faster than the app allows.
+        "N01:P10001FF0000F210001003CU3V3001640001E1;",
+        # Breathe with two different speeds.
+        "N01:P10001FF0000F210001003CU3V3000640000E4007E0000004A1664;",
+        # Missing terminator.
+        "N01:P10001FF0000F210001003CU3V3000640000E1",
+    ],
+)
+def test_unsafe_patterns_are_rejected(value: Any) -> None:
+    patterns = _load_module("patterns")
+    with pytest.raises(patterns.PatternError):
+        patterns.parse_pattern(value)
+
+
+def test_build_pattern_rejects_bad_input() -> None:
+    patterns = _load_module("patterns")
+    for kwargs in (
+        {"runs": []},
+        {"runs": [("FF00", 60)]},
+        {"runs": [("FF0000", 0)]},
+        {"runs": [("FF0000", 60)], "motion": "sideways"},
+        {"runs": [("FF0000", 60)], "speed": 0x20},
+        {"runs": [("FF0000", 60)], "kind": "rainbow"},
+    ):
+        runs = kwargs.pop("runs")
+        with pytest.raises(patterns.PatternError):
+            patterns.build_pattern(runs, **kwargs)
+
+
+def test_validate_requires_the_lights_exact_led_count() -> None:
+    patterns = _load_module("patterns")
+    value = E1_60_SAMPLES["red_steady"]
+    assert patterns.validate_pattern(value, 60).led_count == 60
+    with pytest.raises(patterns.PatternError, match="has 30"):
+        patterns.validate_pattern(value, 30)
+    with pytest.raises(patterns.PatternError, match="LED count"):
+        patterns.validate_pattern(value, None)
+
+
+class FakeCustomEffects:
+    def __init__(self) -> None:
+        self.saved: dict[str, dict[str, tuple[str, int]]] = {}
+
+    def effects(self, did: str) -> dict[str, tuple[str, int]]:
+        return dict(self.saved.get(did, {}))
+
+    async def async_set(
+        self, did: str, name: str, pattern: str, brightness: int
+    ) -> None:
+        self.saved.setdefault(did, {})[name] = (pattern, brightness)
+
+    async def async_remove(self, did: str, name: str) -> bool:
+        return self.saved.get(did, {}).pop(name, None) is not None
+
+
+def _e1_light(
+    state: dict[str, Any] | None = None, device: dict[str, Any] | None = None
+) -> tuple[Any, Any]:
+    light = _load_module("light")
+    coordinator = FakeCoordinator()
+    coordinator.custom_effects = FakeCustomEffects()
+    coordinator.states["light-1"] = {"online": 1, "d1": 1, "d2": 2, "d53": 60}
+    coordinator.states["light-1"].update(state or {})
+    entity = light.LeproCloudLight(coordinator, "light-1", dict(device or E1))
+    entity.hass = FakeHass()
+    return entity, coordinator
+
+
+def test_e1_exposes_the_reported_led_count() -> None:
+    entity, _ = _e1_light()
+    assert entity.extra_state_attributes == {"led_count": 60, "custom_effects": []}
+
+
+def test_led_count_falls_back_to_the_running_pattern_then_unknown() -> None:
+    entity, coordinator = _e1_light({"d53": 0, "d50": E1_60_SAMPLES["red_off_blue"]})
+    assert entity.extra_state_attributes["led_count"] == 60
+    coordinator.states["light-1"].pop("d50")
+    assert entity.extra_state_attributes["led_count"] is None
+
+
+def test_non_e1_lights_do_not_offer_custom_patterns() -> None:
+    entity, coordinator = _e1_light(
+        device={"type": 1, "series": "S1-5", "_color_picker": "diy"}
+    )
+    assert entity.extra_state_attributes is None
+    with pytest.raises(ServiceValidationError, match="only available for E1"):
+        asyncio.run(entity.async_play_pattern(E1_60_SAMPLES["red_steady"]))
+    assert coordinator.commands == []
+
+
+def test_play_pattern_sends_the_native_scene_command() -> None:
+    entity, coordinator = _e1_light()
+    pattern = E1_60_SAMPLES["rgb_leftward"]
+
+    asyncio.run(entity.async_play_pattern(f"  {pattern} ", brightness_pct=40))
+
+    assert coordinator.commands == [
+        ("light-1", {"d1": 1, "d2": 2, "d50": pattern, "d52": 400})
+    ]
+
+
+def test_play_pattern_keeps_current_brightness_and_respects_the_floor() -> None:
+    entity, coordinator = _e1_light({"d52": 500})
+    asyncio.run(entity.async_play_pattern(E1_60_SAMPLES["red_steady"]))
+    assert coordinator.commands[-1][1]["d52"] == 502  # 128/255 of 1000, rounded
+    asyncio.run(
+        entity.async_play_pattern(E1_60_SAMPLES["red_steady"], brightness_pct=1)
+    )
+    assert coordinator.commands[-1][1]["d52"] == 100  # app minimum for effects
+
+
+def test_play_pattern_refuses_a_pattern_for_a_different_length() -> None:
+    entity, coordinator = _e1_light({"d53": 30})
+    with pytest.raises(
+        ServiceValidationError, match="covers 60 LEDs but the light has 30"
+    ):
+        asyncio.run(entity.async_play_pattern(E1_60_SAMPLES["red_steady"]))
+    assert coordinator.commands == []
+
+
+def test_saved_effect_joins_the_effect_list_marked_ha_and_plays() -> None:
+    entity, coordinator = _e1_light()
+    pattern = E1_60_SAMPLES["red_off_blue"]
+
+    asyncio.run(entity.async_save_effect("Ends", pattern, brightness_pct=70))
+
+    assert entity.effect_list == ["Ends (HA)"]
+    assert entity.extra_state_attributes["custom_effects"] == ["Ends (HA)"]
+    assert entity.write_count == 1
+    asyncio.run(entity.async_turn_on(effect="Ends (HA)"))
+    assert coordinator.commands[-1] == (
+        "light-1",
+        {"d1": 1, "d2": 2, "d50": pattern, "d52": 700},
+    )
+    coordinator.states["light-1"]["d50"] = pattern
+    assert entity.effect == "Ends (HA)"
+
+
+def test_saving_with_the_marker_does_not_double_it() -> None:
+    entity, coordinator = _e1_light()
+    asyncio.run(entity.async_save_effect("Ends (HA)", E1_60_SAMPLES["red_off_blue"]))
+    assert list(coordinator.custom_effects.saved["light-1"]) == ["Ends"]
+    assert entity.effect_list == ["Ends (HA)"]
+
+
+def _with_cloud_favourite(name: str) -> tuple[Any, Any]:
+    cloud = {
+        **E1,
+        "scenes": [
+            {
+                "groupName": name,
+                "striplight": {"dp": "d50", "res": E1_60_SAMPLES["dim_white"]},
+            }
+        ],
+    }
+    entity, coordinator = _e1_light(device=cloud)
+    coordinator.effect_types = {"E1-60": "striplight"}
+    return entity, coordinator
+
+
+def test_a_saved_effect_can_share_a_favourites_name() -> None:
+    entity, _ = _with_cloud_favourite("Dim White")
+    asyncio.run(entity.async_save_effect("Dim White", E1_60_SAMPLES["red_steady"]))
+    assert entity.effect_list == ["Dim White", "Dim White (HA)"]
+
+
+def test_a_favourite_already_using_the_marked_name_is_not_shadowed() -> None:
+    entity, coordinator = _with_cloud_favourite("Red (HA)")
+    with pytest.raises(ServiceValidationError, match=r"already called 'Red \(HA\)'"):
+        asyncio.run(entity.async_save_effect("Red", E1_60_SAMPLES["red_steady"]))
+    assert coordinator.custom_effects.saved == {}
+
+
+def test_delete_effect_accepts_either_name_and_removes_only_saved_patterns() -> None:
+    entity, _ = _e1_light()
+    asyncio.run(entity.async_save_effect("Ends", E1_60_SAMPLES["red_off_blue"]))
+    asyncio.run(entity.async_save_effect("Middle", E1_60_SAMPLES["red_steady"]))
+    asyncio.run(entity.async_delete_effect("Ends"))
+    asyncio.run(entity.async_delete_effect("Middle (HA)"))
+    assert entity.effect_list is None
+    with pytest.raises(ServiceValidationError, match="No custom effect"):
+        asyncio.run(entity.async_delete_effect("Ends"))
+
+
+def test_invalid_pattern_is_not_saved() -> None:
+    entity, coordinator = _e1_light()
+    with pytest.raises(ServiceValidationError):
+        asyncio.run(entity.async_save_effect("Bad", "N01:nonsense;"))
+    with pytest.raises(ServiceValidationError, match="must not be empty"):
+        asyncio.run(entity.async_save_effect("  ", E1_60_SAMPLES["red_steady"]))
+    assert coordinator.custom_effects.saved == {}
+
+
+def _load_custom_effects(stored: Any) -> tuple[Any, dict[str, Any]]:
+    disk: dict[str, Any] = {"data": stored}
+
+    class Store:
+        def __init__(self, _hass: Any, version: int, key: str) -> None:
+            disk["version"], disk["key"] = version, key
+
+        async def async_load(self) -> Any:
+            return disk["data"]
+
+        async def async_save(self, data: Any) -> None:
+            disk["data"] = data
+
+        async def async_remove(self) -> None:
+            disk["data"] = None
+
+    storage = types.ModuleType("homeassistant.helpers.storage")
+    storage.Store = Store
+    sys.modules["homeassistant.helpers.storage"] = storage
+    module = _load_module("custom_effects")
+    return module.CustomEffects(object(), "entry-1"), disk
+
+
+def test_custom_effects_persist_per_entry_and_skip_malformed_records() -> None:
+    effects, disk = _load_custom_effects(
+        {
+            "devices": {
+                "light-1": {
+                    "Good": {"pattern": E1_60_SAMPLES["red_steady"], "brightness": 500},
+                    "No pattern": {"brightness": 500},
+                    "Bool level": {"pattern": "x", "brightness": True},
+                },
+                "light-2": "not a dict",
+            }
+        }
+    )
+    asyncio.run(effects.async_load())
+
+    assert disk["key"] == "lepro_cloud.custom_effects.entry-1"
+    assert effects.effects("light-1") == {"Good": (E1_60_SAMPLES["red_steady"], 500)}
+    assert effects.effects("light-2") == {}
+
+    asyncio.run(
+        effects.async_set("light-2", "Ends", E1_60_SAMPLES["red_off_blue"], 700)
+    )
+    assert disk["data"]["devices"]["light-2"] == {
+        "Ends": {"pattern": E1_60_SAMPLES["red_off_blue"], "brightness": 700}
+    }
+    assert asyncio.run(effects.async_remove("light-2", "Ends")) is True
+    assert "light-2" not in disk["data"]["devices"]
+    assert asyncio.run(effects.async_remove("light-2", "Ends")) is False
+
+    asyncio.run(effects.async_remove_store())
+    assert disk["data"] is None

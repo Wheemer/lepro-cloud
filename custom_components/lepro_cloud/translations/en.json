@@ -42,5 +42,49 @@
       "reauth_successful": "Lepro Cloud reconnected.",
       "legacy_app_reauth": "Open Configure and enter the email and password for a Lepro account with access to your devices."
     }
+  },
+  "services": {
+    "play_pattern": {
+      "name": "Play pattern",
+      "description": "Plays a native pattern on an E1 eaves light without saving it.",
+      "fields": {
+        "pattern": {
+          "name": "Pattern",
+          "description": "Native pattern text. Its runs must add up to the light's led_count."
+        },
+        "brightness_pct": {
+          "name": "Brightness",
+          "description": "Brightness while the pattern plays. Leave empty to keep the current brightness."
+        }
+      }
+    },
+    "save_effect": {
+      "name": "Save effect",
+      "description": "Saves a named pattern in Home Assistant. It appears in the light's Effect list.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Effect name shown in the Effect list."
+        },
+        "pattern": {
+          "name": "Pattern",
+          "description": "Native pattern text. Its runs must add up to the light's led_count."
+        },
+        "brightness_pct": {
+          "name": "Brightness",
+          "description": "Brightness used when the effect is selected."
+        }
+      }
+    },
+    "delete_effect": {
+      "name": "Delete effect",
+      "description": "Removes a pattern saved in Home Assistant. Lepro app favourites are not affected.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the saved effect."
+        }
+      }
+    }
   }
 }
