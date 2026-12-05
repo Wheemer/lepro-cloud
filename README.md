@@ -181,7 +181,7 @@ data:
   brightness_pct: 60
 ```
 
-Remove it with `lepro_cloud.delete_effect` and the same `name`, with or without `(HA)`. The light's `custom_effects` attribute lists every pattern saved in Home Assistant. Saved patterns are stored in Home Assistant, not in your Lepro account, so they don't appear in the Lepro app. A pattern that doesn't match the light is refused and nothing is sent.
+Remove it with `lepro_cloud.delete_effect` and the same `name`, with or without `(HA)`. Or, from the light's device page, pick it in **Saved effect** and press **Delete saved effect**; both are under Configuration. The light's `custom_effects` attribute lists every pattern saved in Home Assistant. Saved patterns are stored in Home Assistant, not in your Lepro account, so they don't appear in the Lepro app. A pattern that doesn't match the light is refused and nothing is sent.
 
 ### Connectivity and device settings
 

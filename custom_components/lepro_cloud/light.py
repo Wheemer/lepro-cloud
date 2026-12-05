@@ -32,7 +32,14 @@ from .client import LeproCoordinator
 from .const import DOMAIN
 from .device import device_info, is_light, product_series
 from .log_helpers import device_details, device_index, safe_picker, state_fields
-from .patterns import PatternError, parse_pattern, validate_pattern
+from .patterns import (
+    PatternError,
+    custom_label,
+    custom_name,
+    parse_pattern,
+    supports_custom_patterns,
+    validate_pattern,
+)
 from .protocol import (
     DP_BRIGHTNESS,
     DP_COLOR,
@@ -69,21 +76,6 @@ _LOGGER = logging.getLogger(__name__)
 
 ATTR_LED_COUNT = "led_count"
 ATTR_CUSTOM_EFFECTS = "custom_effects"
-# Marks patterns saved in Home Assistant in the Effect list, apart from
-# favourites saved in the Lepro app.
-CUSTOM_MARKER = " (HA)"
-
-
-def _custom_label(name: str) -> str:
-    return f"{name}{CUSTOM_MARKER}"
-
-
-def _custom_name(value: Any) -> str:
-    """Accept a saved name with or without the Effect-list marker."""
-    name = str(value).strip()
-    if name.endswith(CUSTOM_MARKER):
-        name = name[: -len(CUSTOM_MARKER)].rstrip()
-    return name
 
 
 async def async_setup_entry(
@@ -129,14 +121,15 @@ class LeproCloudLight(LightEntity):
         self._attr_device_info = device_info(device, device_id, "Lepro Light")
 
     async def async_added_to_hass(self) -> None:
-        """Register for MQTT state updates."""
-        self.async_on_remove(
-            self.coordinator.listen(
-                lambda did: (
-                    self.async_write_ha_state() if did == self.device_id else None
-                )
-            )
-        )
+        """Register for MQTT state updates and saved-effect changes."""
+        self.async_on_remove(self.coordinator.listen(self._async_device_updated))
+        store = getattr(self.coordinator, "custom_effects", None)
+        if store is not None and self._supports_custom_patterns:
+            self.async_on_remove(store.listen(self._async_device_updated))
+
+    def _async_device_updated(self, did: str) -> None:
+        if did == self.device_id:
+            self.async_write_ha_state()
 
     @property
     def available(self) -> bool:
@@ -150,7 +143,7 @@ class LeproCloudLight(LightEntity):
             return None
         return {
             ATTR_LED_COUNT: self._led_count,
-            ATTR_CUSTOM_EFFECTS: [_custom_label(name) for name in self._custom_effects],
+            ATTR_CUSTOM_EFFECTS: [custom_label(name) for name in self._custom_effects],
         }
 
     @property
@@ -382,7 +375,7 @@ class LeproCloudLight(LightEntity):
         """Cloud favourites, then patterns saved in Home Assistant."""
         effects = dict(self._cloud_scene_entries)
         for name, (pattern, level) in self._custom_effects.items():
-            effects.setdefault(_custom_label(name), ("d50", pattern, level))
+            effects.setdefault(custom_label(name), ("d50", pattern, level))
         return effects
 
     @property
@@ -449,9 +442,7 @@ class LeproCloudLight(LightEntity):
     @property
     def _supports_custom_patterns(self) -> bool:
         """Only E1 eaves lights have a verified native pattern grammar."""
-        return product_series(self.device).startswith("E1-") and (
-            resolved_picker(self.device, PRODUCT_CONFIGS) == "diyEaves"
-        )
+        return supports_custom_patterns(self.device)
 
     @property
     def _led_count(self) -> int | None:
@@ -513,24 +504,22 @@ class LeproCloudLight(LightEntity):
             raise ServiceValidationError(
                 "Custom effects are not available for this entry"
             )
-        name = _custom_name(name)
+        name = custom_name(name)
         if not name:
             raise ServiceValidationError("Effect name must not be empty")
-        if _custom_label(name) in self._cloud_scene_entries:
+        if custom_label(name) in self._cloud_scene_entries:
             raise ServiceValidationError(
-                f"A Lepro favourite is already called {_custom_label(name)!r}"
+                f"A Lepro favourite is already called {custom_label(name)!r}"
             )
         pattern = self._checked_pattern(pattern)
         await store.async_set(self.device_id, name, pattern, int(brightness_pct) * 10)
-        self.async_write_ha_state()
 
     async def async_delete_effect(self, name: str) -> None:
         """Remove a pattern saved in Home Assistant."""
         store = getattr(self.coordinator, "custom_effects", None)
-        name = _custom_name(name)
+        name = custom_name(name)
         if store is None or not await store.async_remove(self.device_id, name):
             raise ServiceValidationError(f"No custom effect called {name!r}")
-        self.async_write_ha_state()
 
     @property
     def hs_color(self) -> tuple[float, float] | None:

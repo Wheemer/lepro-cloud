@@ -8,6 +8,7 @@ to the cloud favourites.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -31,6 +32,22 @@ class CustomEffects:
             hass, STORAGE_VERSION, storage_key(entry_id)
         )
         self._effects: dict[str, dict[str, dict[str, Any]]] = {}
+        self._selected: dict[str, str] = {}
+        self._listeners: list[Callable[[str], None]] = []
+
+    def listen(self, listener: Callable[[str], None]) -> Callable[[], None]:
+        """Call listener(device id) whenever that device's effects change."""
+        self._listeners.append(listener)
+
+        def remove() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return remove
+
+    def _notify(self, did: str) -> None:
+        for listener in list(self._listeners):
+            listener(did)
 
     async def async_load(self) -> None:
         """Load saved effects, ignoring malformed records."""
@@ -62,6 +79,19 @@ class CustomEffects:
             for name, entry in self._effects.get(str(did), {}).items()
         }
 
+    def selected(self, did: str) -> str | None:
+        """Return the saved effect chosen for deletion, if it still exists."""
+        name = self._selected.get(str(did))
+        return name if name in self._effects.get(str(did), {}) else None
+
+    def select(self, did: str, name: str) -> bool:
+        """Choose a saved effect for deletion; return False when it does not exist."""
+        if name not in self._effects.get(str(did), {}):
+            return False
+        self._selected[str(did)] = name
+        self._notify(str(did))
+        return True
+
     async def async_set(
         self, did: str, name: str, pattern: str, brightness: int
     ) -> None:
@@ -71,6 +101,7 @@ class CustomEffects:
             "brightness": brightness,
         }
         await self._async_save()
+        self._notify(str(did))
 
     async def async_remove(self, did: str, name: str) -> bool:
         """Remove one named pattern; return False when it did not exist."""
@@ -80,7 +111,10 @@ class CustomEffects:
         del effects[name]
         if not effects:
             self._effects.pop(str(did), None)
+        if self._selected.get(str(did)) == name:
+            del self._selected[str(did)]
         await self._async_save()
+        self._notify(str(did))
         return True
 
     async def async_remove_store(self) -> None:

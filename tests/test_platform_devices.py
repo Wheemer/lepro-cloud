@@ -35,6 +35,12 @@ def _install_platform_import_stubs() -> None:
     switch_component = types.ModuleType("homeassistant.components.switch")
     switch_component.SwitchEntity = RecordingEntity
 
+    select_component = types.ModuleType("homeassistant.components.select")
+    select_component.SelectEntity = RecordingEntity
+
+    button_component = types.ModuleType("homeassistant.components.button")
+    button_component.ButtonEntity = RecordingEntity
+
     binary_sensor_component = types.ModuleType("homeassistant.components.binary_sensor")
     binary_sensor_component.BinarySensorDeviceClass = types.SimpleNamespace(
         CONNECTIVITY="connectivity"
@@ -58,7 +64,11 @@ def _install_platform_import_stubs() -> None:
     homeassistant_const = types.ModuleType("homeassistant.const")
     homeassistant_const.EntityCategory = types.SimpleNamespace(DIAGNOSTIC="diagnostic")
     homeassistant_const.Platform = types.SimpleNamespace(
-        BINARY_SENSOR="binary_sensor", LIGHT="light", SWITCH="switch"
+        BINARY_SENSOR="binary_sensor",
+        BUTTON="button",
+        LIGHT="light",
+        SELECT="select",
+        SWITCH="switch",
     )
 
     paho = types.ModuleType("paho")
@@ -80,6 +90,8 @@ def _install_platform_import_stubs() -> None:
     sys.modules["homeassistant.components.binary_sensor"] = binary_sensor_component
     sys.modules["homeassistant.components.light"] = light_component
     sys.modules["homeassistant.components.switch"] = switch_component
+    sys.modules["homeassistant.components.select"] = select_component
+    sys.modules["homeassistant.components.button"] = button_component
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules["homeassistant.core"] = homeassistant_core
     sys.modules["homeassistant.exceptions"] = homeassistant_exceptions

@@ -3,7 +3,13 @@
 from homeassistant.const import Platform
 
 DOMAIN = "lepro_cloud"
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.LIGHT, Platform.SWITCH]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.LIGHT,
+    Platform.SELECT,
+    Platform.SWITCH,
+]
 
 CONF_REGION = "region"
 CONF_REGION_OVERRIDE = "region_override"

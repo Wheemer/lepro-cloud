@@ -19,7 +19,11 @@ def _load_config_flow_module() -> Any:
     homeassistant_const.CONF_PASSWORD = "password"
     homeassistant_const.CONF_USERNAME = "username"
     homeassistant_const.Platform = types.SimpleNamespace(
-        BINARY_SENSOR="binary_sensor", LIGHT="light", SWITCH="switch"
+        BINARY_SENSOR="binary_sensor",
+        BUTTON="button",
+        LIGHT="light",
+        SELECT="select",
+        SWITCH="switch",
     )
 
     class ConfigFlow:

@@ -18,6 +18,11 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
+
+from .capabilities import resolved_picker
+from .catalog import PRODUCT_CONFIGS
+from .device import product_series
 
 PATTERN_PREFIX = "N01:"
 KIND_RGB = "rgb"
@@ -39,6 +44,31 @@ MOTIONS: dict[str, str] = {
     "gradient": "100640000E3{s}C2O6{s}",
     "circle": "100640000E1C2O6{s}",
 }
+
+# Marks patterns saved in Home Assistant in the Effect list, apart from
+# favourites saved in the Lepro app.
+CUSTOM_MARKER = " (HA)"
+
+
+def custom_label(name: str) -> str:
+    """Return a saved effect's name as the Effect list shows it."""
+    return f"{name}{CUSTOM_MARKER}"
+
+
+def custom_name(value: Any) -> str:
+    """Accept a saved name with or without the Effect-list marker."""
+    name = str(value).strip()
+    if name.endswith(CUSTOM_MARKER):
+        name = name[: -len(CUSTOM_MARKER)].rstrip()
+    return name
+
+
+def supports_custom_patterns(device: dict[str, Any]) -> bool:
+    """Only E1 eaves lights have a verified native pattern grammar."""
+    return product_series(device).startswith("E1-") and (
+        resolved_picker(device, PRODUCT_CONFIGS) == "diyEaves"
+    )
+
 
 _MOTION_RES = {
     name: re.compile(
