@@ -348,6 +348,34 @@ def test_p1_plug_exposes_and_controls_its_button_lock() -> None:
     assert indicator.is_on is False
 
 
+def test_stv1_screen_sync_button_sends_apk_command() -> None:
+    button = _load_module("button")
+    coordinator = FakeCoordinator()
+    coordinator.devices.update(
+        {
+            "tv": {"did": "tv", "type": 1, "series": "STV1", "control": 3},
+            "other": {"did": "other", "type": 1, "series": "STV1", "control": 1},
+        }
+    )
+    entry = types.SimpleNamespace(runtime_data=coordinator)
+    entities = []
+    asyncio.run(button.async_setup_entry(None, entry, entities.extend))
+    (sync,) = entities
+    assert sync._attr_unique_id == "lepro_cloud_tv_screen_sync"
+    sync.hass = FakeHass()
+    asyncio.run(sync.async_added_to_hass())
+    assert not sync.available
+    coordinator.states["tv"] = {"online": 1, "d2": 2}
+    coordinator.listeners[0]("tv")
+    assert sync.available
+    assert sync.write_count == 1
+    asyncio.run(sync.async_press())
+    assert coordinator.commands == [("tv", {"d2": 5})]
+    assert coordinator.states["tv"]["d2"] == 2
+    sync.remove_callbacks[0]()
+    assert coordinator.listeners == []
+
+
 def test_stv1_exposes_verified_status_and_auto_toggle_switches() -> None:
     switch = _load_module("switch")
     coordinator = FakeCoordinator()

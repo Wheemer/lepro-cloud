@@ -2121,6 +2121,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
 
         async def start(co):
             co.devices = {did: dict(value) for did, value in devices.items()}
+            co.client = Broker()
             co.connected = True
             co._fresh = set(devices)
             co.states = {did: {"d1": 1, "online": 1} for did in devices}
@@ -2129,7 +2130,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             await hass.config_entries.async_add(entry)
             await hass.async_block_till_done()
             co = entry.runtime_data
-            self.assertEqual(len(co.listeners), 11)
+            self.assertEqual(len(co.listeners), 12)
             registry = entity_registry.async_get(hass)
             self.assertEqual(
                 len(
@@ -2137,8 +2138,16 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                         registry, entry.entry_id
                     )
                 ),
-                11,
+                12,
             )
+            sync = registry.async_get_entity_id(
+                "button", "lepro_cloud", "lepro_cloud_stv_screen_sync"
+            )
+            self.assertIsNotNone(sync)
+            await hass.services.async_call(
+                "button", "press", {"entity_id": sync}, blocking=True
+            )
+            self.assertEqual(co.client.messages[-1][1]["d"], {"d2": 5})
             device_reg = device_registry.async_get(hass)
             getter = getattr(device_reg, "async_get_device_by_identifier", None)
             if getter is None:
@@ -2157,7 +2166,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             devices["tb1"]["name"] = "Renamed_ABCD"
             self.assertTrue(await hass.config_entries.async_setup(entry.entry_id))
             await hass.async_block_till_done()
-            self.assertEqual(len(entry.runtime_data.listeners), 6)
+            self.assertEqual(len(entry.runtime_data.listeners), 7)
             getter = getattr(device_reg, "async_get_device_by_identifier", None)
             if getter is None:
                 lamp = device_reg.async_get_device(identifiers={("lepro_cloud", "tb1")})
@@ -2176,7 +2185,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                         registry, entry.entry_id
                     )
                 ),
-                6,
+                7,
             )
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
