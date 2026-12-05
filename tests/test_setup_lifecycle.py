@@ -7,7 +7,7 @@ import sys
 import types
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 PACKAGE_PATH = Path(__file__).resolve().parents[1] / "custom_components" / "lepro_cloud"
 
@@ -77,7 +77,35 @@ def _load_integration_module() -> Any:
         "far_east": "api-fe-iot.lepro.com",
     }
 
+    custom_effects = types.ModuleType("custom_components.lepro_cloud.custom_effects")
+
+    class CustomEffects:
+        loaded: ClassVar[list[str]] = []
+        removed: ClassVar[list[str]] = []
+
+        def __init__(self, _hass: Any, entry_id: str) -> None:
+            self.entry_id = entry_id
+
+        async def async_load(self) -> None:
+            CustomEffects.loaded.append(self.entry_id)
+
+        async def async_remove_store(self) -> None:
+            CustomEffects.removed.append(self.entry_id)
+
+    custom_effects.CustomEffects = CustomEffects
+
+    helpers = types.ModuleType("homeassistant.helpers")
+    helpers.__path__ = []
+    config_validation = types.ModuleType("homeassistant.helpers.config_validation")
+    config_validation.config_entry_only_config_schema = lambda domain: domain
+    helpers.config_validation = config_validation
+    helper_typing = types.ModuleType("homeassistant.helpers.typing")
+    helper_typing.ConfigType = dict
+
     sys.modules["homeassistant"] = homeassistant
+    sys.modules["homeassistant.helpers"] = helpers
+    sys.modules["homeassistant.helpers.config_validation"] = config_validation
+    sys.modules["homeassistant.helpers.typing"] = helper_typing
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules["homeassistant.const"] = const
     sys.modules["homeassistant.core"] = core
@@ -86,6 +114,7 @@ def _load_integration_module() -> Any:
     sys.modules["custom_components.lepro_cloud"] = package
     sys.modules["custom_components.lepro_cloud.client"] = client
     sys.modules["custom_components.lepro_cloud.const"] = integration_const
+    sys.modules["custom_components.lepro_cloud.custom_effects"] = custom_effects
 
     spec = spec_from_file_location(
         "custom_components.lepro_cloud", PACKAGE_PATH / "__init__.py"
@@ -128,6 +157,7 @@ class FakeHass:
 class FakeEntry:
     def __init__(self) -> None:
         self.data = {"region": "north_america"}
+        self.entry_id = "entry-1"
         self.runtime_data: Any = None
         self.unique_id = "north_america:user.com"
         self.unload_callbacks: list[Any] = []
@@ -143,6 +173,7 @@ def test_core_stop_cleans_up_the_mqtt_coordinator() -> None:
 
     assert asyncio.run(module.async_setup_entry(hass, entry)) is True
     assert entry.runtime_data.started is True
+    assert entry.runtime_data.custom_effects.entry_id == "entry-1"
     assert hass.bus.event_type == "homeassistant_stop"
     assert len(entry.unload_callbacks) == 1
 
@@ -186,3 +217,13 @@ def test_unload_stops_mqtt_and_a_later_setup_creates_a_fresh_coordinator() -> No
     assert asyncio.run(module.async_setup_entry(hass, entry)) is True
     assert entry.runtime_data is not first_coordinator
     assert entry.runtime_data.started is True
+
+
+def test_removing_the_entry_deletes_its_custom_effects() -> None:
+    module = _load_integration_module()
+    custom_effects = sys.modules["custom_components.lepro_cloud.custom_effects"]
+    custom_effects.CustomEffects.removed.clear()
+
+    asyncio.run(module.async_remove_entry(FakeHass(), FakeEntry()))
+
+    assert custom_effects.CustomEffects.removed == ["entry-1"]

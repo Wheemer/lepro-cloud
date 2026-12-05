@@ -24,6 +24,7 @@ Control your Lepro devices alongside the rest of your home: adjust lighting, sel
 
 - 💡 **Lighting controls** — On/off, brightness, colour and colour temperature, according to the device's capabilities.
 - 🎨 **Effects and favourites** — Select compatible app-provided scenes and saved favourite patterns from the light's Effect selector, including multipart table-lamp patterns.
+- ✏️ **Custom E1 patterns** — Play or save your own patterns on E1 eaves lights; saved patterns join the Effect selector.
 - 🌈 **Effect brightness** — Adjust brightness while retaining the active supported pattern.
 - 🔌 **Smart plugs** — Outlet control, with Button Lock, Power Memory and Indicator Light settings for P1 plugs.
 - 📺 **TV backlights** — Lighting and saved effects, plus Status LED and Auto-Toggle Lights settings.
@@ -126,6 +127,61 @@ data:
 ```
 
 Replace `light.table_lamp` with your light's entity ID and `Reading` with the exact name shown in its Effect selector. Use **Choose** branches to select different favourites based on your automation's conditions.
+
+### Custom patterns on E1 eaves lights
+
+E1 eaves lights can play patterns defined in Home Assistant, and keep named patterns that appear in the **Effect** selector next to your Lepro favourites. This is useful when Home Assistant uses a second Lepro account: favourites belong to the account that saved them, but patterns saved in Home Assistant work whichever account is signed in.
+
+A pattern is the native E1 text the Lepro app sends to the light:
+
+```
+N01:P1{runs}{colours}F21{runs}{lengths}U3V3{motion};
+```
+
+- `P1` uses RGB colours (`RRGGBB`). `P4` uses white colours of two bytes each: brightness, then temperature (`ff` is coolest).
+- `{runs}` is the number of colour runs as four hex digits, written twice.
+- `{lengths}` gives the LEDs each run covers, four hex digits each, in strip order. The lengths must add up to the light's `led_count` attribute.
+- `{motion}` is one of the app's modes. `{s}` is the speed, from `0040` (fastest) to `1000` (slowest):
+
+| Mode | Motion |
+|---|---|
+| Steady | `000640000E1` |
+| Breathe | `000640000E4{s}0000{s}1664` |
+| Gradient | `100640000E3{s}C2O6{s}` |
+| Leftward | `00164{s}E1` |
+| Rightward | `00264{s}E1` |
+| Circle | `100640000E1C2O6{s}` |
+
+For example, on a 60-LED E1-60 this is red on the first 30 LEDs and green on the last 30, steady:
+
+```
+N01:P10002FF000000FF00F210002001E001EU3V3000640000E1;
+```
+
+Play a pattern once:
+
+```yaml
+action: lepro_cloud.play_pattern
+target:
+  entity_id: light.roof_lights
+data:
+  pattern: "N01:P10002FF000000FF00F210002001E001EU3V3000640000E1;"
+  brightness_pct: 60
+```
+
+Save it as an effect. It appears in the Effect selector as **Red Green (HA)**, so you can tell it apart from your Lepro favourites. Select it there, or with `light.turn_on` and `effect: "Red Green (HA)"`:
+
+```yaml
+action: lepro_cloud.save_effect
+target:
+  entity_id: light.roof_lights
+data:
+  name: "Red Green"
+  pattern: "N01:P10002FF000000FF00F210002001E001EU3V3000640000E1;"
+  brightness_pct: 60
+```
+
+Remove it with `lepro_cloud.delete_effect` and the same `name`, with or without `(HA)`. The light's `custom_effects` attribute lists every pattern saved in Home Assistant. Saved patterns are stored in Home Assistant, not in your Lepro account, so they don't appear in the Lepro app. A pattern that doesn't match the light is refused and nothing is sent.
 
 ### Connectivity and device settings
 

@@ -6,6 +6,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 from .client import (
     LeproApiError,
@@ -16,9 +18,20 @@ from .client import (
     take_authenticated_api,
 )
 from .const import DOMAIN, PLATFORMS
+from .custom_effects import CustomEffects
 from .log_helpers import error_summary, log_failure
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, _config: ConfigType) -> bool:
+    """Register the integration's entity actions."""
+    from .services import async_setup_services
+
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -52,6 +65,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.runtime_data = coordinator
     try:
+        custom_effects = CustomEffects(hass, entry.entry_id)
+        await custom_effects.async_load()
+        coordinator.custom_effects = custom_effects
         if getattr(coordinator, "devices", None) is not None:
             _reconcile_registry(hass, entry, coordinator)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -100,6 +116,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Discard credentials cached for a reload when the account is removed."""
     take_authenticated_api(hass, entry.unique_id)
+    await CustomEffects(hass, entry.entry_id).async_remove_store()
 
 
 def _reconcile_registry(
