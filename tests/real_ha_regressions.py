@@ -1251,7 +1251,20 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("d5", payload)
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
+    async def test_ee1_saved_effect_is_chosen_and_deleted_from_the_device_page(self):
+        pattern = (
+            "#V:020F0F000000001E0F00000000;"
+            "#I00:N01:P10001FF0000F210001000FU3V300164007EE1;"
+            "#I01:N01:P100010000FFF210001000FU3V300264007EE1;"
+        )
+        await self._exercise_saved_effect_controls(
+            series="EE1-30", red_pattern=pattern
+        )
+
     async def test_e1_saved_effect_is_chosen_and_deleted_from_the_device_page(self):
+        await self._exercise_saved_effect_controls(series="E1-30")
+
+    async def _exercise_saved_effect_controls(self, series, red_pattern=None):
         from homeassistant.exceptions import ServiceValidationError
 
         hass = await self._prepare_platforms()
@@ -1266,11 +1279,11 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             if key in inspect.signature(ConfigEntry).parameters
         })
         green = "N01:P1000100FF00F210001001EU3V3000640000E1;"
-        red = "N01:P10001FF0000F210001001EU3V3000640000E1;"
+        red = red_pattern or "N01:P10001FF0000F210001001EU3V3000640000E1;"
 
         async def start(co):
             co.devices = {"e1": {
-                "type": 1, "did": "e1", "series": "E1-30", "name": "Eaves",
+                "type": 1, "did": "e1", "series": series, "name": "Eaves",
                 "_color_picker": "diyEaves",
             }}
             co.client = Broker()
@@ -1286,6 +1299,15 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             )
             ids = {item.domain: item.entity_id for item in entities}
             light_id, select_id, button_id = ids["light"], ids["select"], ids["button"]
+            if red_pattern is not None:
+                await hass.services.async_call(
+                    "lepro_cloud", "play_pattern",
+                    {"entity_id": light_id, "pattern": red, "brightness_pct": 40},
+                    blocking=True,
+                )
+                self.assertEqual(entry.runtime_data.client.messages[-1][1]["d"], {
+                    "d1": 1, "d2": 2, "d50": red, "d52": 400,
+                })
             for name, pattern in (("Green", green), ("Red", red)):
                 await hass.services.async_call(
                     "lepro_cloud", "save_effect",

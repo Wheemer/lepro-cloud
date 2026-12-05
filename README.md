@@ -24,7 +24,7 @@ Control your Lepro devices alongside the rest of your home: adjust lighting, sel
 
 - 💡 **Lighting controls** — On/off, brightness, colour and colour temperature, according to the device's capabilities.
 - 🎨 **Effects and favourites** — Select compatible app-provided scenes and saved favourite patterns from the light's Effect selector, including multipart table-lamp patterns.
-- ✏️ **Custom E1 patterns** — Play or save your own patterns on E1 eaves lights; saved patterns join the Effect selector.
+- ✏️ **Custom eaves patterns** — Play or save your own patterns on E1 and EE1 eaves lights; saved patterns join the Effect selector.
 - 🌈 **Effect brightness** — Adjust brightness while retaining the active supported pattern.
 - 🔌 **Smart plugs** — Outlet control, with Button Lock, Power Memory and Indicator Light settings for P1 plugs.
 - 📺 **TV backlights** — Lighting and saved effects, plus Status LED and Auto-Toggle Lights settings.
@@ -128,11 +128,11 @@ data:
 
 Replace `light.table_lamp` with your light's entity ID and `Reading` with the exact name shown in its Effect selector. Use **Choose** branches to select different favourites based on your automation's conditions.
 
-### Custom patterns on E1 eaves lights
+### Custom patterns on E1 and EE1 eaves lights
 
-E1 eaves lights can play patterns defined in Home Assistant, and keep named patterns that appear in the **Effect** selector next to your Lepro favourites. This is useful when Home Assistant uses a second Lepro account: favourites belong to the account that saved them, but patterns saved in Home Assistant work whichever account is signed in.
+E1 and EE1 eaves lights can play patterns defined in Home Assistant, and keep named patterns that appear in the **Effect** selector next to your Lepro favourites. This is useful when Home Assistant uses a second Lepro account: favourites belong to the account that saved them, but patterns saved in Home Assistant work whichever account is signed in.
 
-A pattern is the native E1 text the Lepro app sends to the light:
+The Lepro app uses this format for single-section patterns:
 
 ```
 N01:P1{runs}{colours}F21{runs}{lengths}U3V3{motion};
@@ -157,6 +157,13 @@ For example, on a 60-LED E1-60 this is red on the first 30 LEDs and green on the
 ```
 N01:P10002FF000000FF00F210002001E001EU3V3000640000E1;
 ```
+
+EE1 supports RGB patterns. Use the same single-section RGB format above, or use
+`build_ee1_pattern(first_runs, second_runs, motion="centre_out")` from
+`patterns.py` to build the app's two-section format. Use `motion="side_in"` to
+move in the opposite direction. Both sections together must cover the LED count
+reported by the light in multiples of 15. Wait for `led_count` to appear before
+playing or saving an EE1 pattern.
 
 Play a pattern once:
 

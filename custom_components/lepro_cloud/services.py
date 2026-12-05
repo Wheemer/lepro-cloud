@@ -1,4 +1,4 @@
-"""Entity actions for native E1 eaves patterns."""
+"""Entity actions for native E1 and EE1 eaves patterns."""
 
 from __future__ import annotations
 

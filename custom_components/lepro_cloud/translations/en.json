@@ -46,7 +46,7 @@
   "services": {
     "play_pattern": {
       "name": "Play pattern",
-      "description": "Plays a native pattern on an E1 eaves light without saving it.",
+      "description": "Plays a native pattern on an E1 or EE1 eaves light without saving it.",
       "fields": {
         "pattern": {
           "name": "Pattern",

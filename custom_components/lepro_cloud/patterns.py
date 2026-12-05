@@ -64,8 +64,8 @@ def custom_name(value: Any) -> str:
 
 
 def supports_custom_patterns(device: dict[str, Any]) -> bool:
-    """Only E1 eaves lights have a verified native pattern grammar."""
-    return product_series(device).startswith("E1-") and (
+    """Return whether this light uses a supported eaves pattern format."""
+    return product_series(device).startswith(("E1-", "EE1-")) and (
         resolved_picker(device, PRODUCT_CONFIGS) == "diyEaves"
     )
 
@@ -155,16 +155,19 @@ def parse_pattern(value: object) -> Pattern:
     raise PatternError("Pattern motion is not one of the Lepro app's modes")
 
 
-def validate_pattern(value: object, led_count: int | None) -> Pattern:
+def validate_pattern(
+    value: object, led_count: int | None, *, ee1: bool = False
+) -> Pattern | None:
     """Parse a pattern and require it to cover exactly the light's LEDs."""
-    pattern = parse_pattern(value)
+    pattern = None if ee1 else parse_pattern(value)
+    coverage = ee1_pattern_length(value) if pattern is None else pattern.led_count
     if led_count is None:
         raise PatternError(
             "The light has not reported its LED count yet; try again shortly"
         )
-    if pattern.led_count != led_count:
+    if coverage != led_count:
         raise PatternError(
-            f"Pattern covers {pattern.led_count} LEDs but the light has {led_count}"
+            f"Pattern covers {coverage} LEDs but the light has {led_count}"
         )
     return pattern
 
@@ -207,3 +210,78 @@ def build_pattern(
         f"{PATTERN_PREFIX}P{code}{count}{''.join(colours)}"
         f"F21{count}{''.join(lengths)}U3V3{tail};"
     )
+
+
+_EE1_HEADER = re.compile(
+    r"#V:02([0-9A-F]{2})([0-9A-F]{2})00000000([0-9A-F]{2})"
+    r"([0-9A-F]{2})00000000"
+)
+_EE1_DIRECTIONS = {
+    "centre_out": ("leftward", "rightward"),
+    "side_in": ("rightward", "leftward"),
+}
+
+
+def ee1_pattern_length(value: object) -> int:
+    """Validate an EE1 RGB pattern and return its full LED coverage."""
+    if not isinstance(value, str):
+        raise PatternError("Pattern must be text")
+    value = value.strip()
+    if not value.startswith("#V:"):
+        pattern = parse_pattern(value)
+        if pattern.kind != KIND_RGB:
+            raise PatternError("EE1 patterns require RGB colours")
+        total = pattern.led_count
+    else:
+        parts = value.split(";")
+        header = _EE1_HEADER.fullmatch(parts[0])
+        if header is None or len(parts) != 4 or parts[-1]:
+            raise PatternError("Invalid EE1 two-section pattern")
+        left, right, total, offset = (int(field, 16) for field in header.groups())
+        first, second = parts[1:3]
+        if not first.startswith("#I00:") or not second.startswith("#I01:"):
+            raise PatternError("EE1 patterns require sections #I00 and #I01")
+        a = parse_pattern(first.removeprefix("#I00:") + ";")
+        b = parse_pattern(second.removeprefix("#I01:") + ";")
+        if (
+            a.kind != KIND_RGB
+            or b.kind != KIND_RGB
+            or (a.motion, b.motion) not in _EE1_DIRECTIONS.values()
+            or a.speed != b.speed
+        ):
+            raise PatternError(
+                "EE1 sections require opposing RGB motions at the same speed"
+            )
+        if (a.led_count, b.led_count, left + right, right) != (
+            left,
+            right,
+            total,
+            offset,
+        ):
+            raise PatternError("EE1 section lengths do not match the pattern header")
+    if total < 15 or total % 15:
+        raise PatternError("EE1 patterns must cover a whole number of 15-LED sections")
+    return total
+
+
+def build_ee1_pattern(
+    first_runs: Sequence[tuple[str, int]],
+    second_runs: Sequence[tuple[str, int]],
+    *,
+    motion: str = "centre_out",
+    speed: int = DEFAULT_SPEED,
+) -> str:
+    """Build an EE1 two-section RGB pattern in native section order."""
+    directions = _EE1_DIRECTIONS.get(motion)
+    if directions is None:
+        raise PatternError("EE1 motion must be centre_out or side_in")
+    first = build_pattern(first_runs, motion=directions[0], speed=speed)
+    second = build_pattern(second_runs, motion=directions[1], speed=speed)
+    left = parse_pattern(first).led_count
+    right = parse_pattern(second).led_count
+    total = left + right
+    if total > 255:
+        raise PatternError("EE1 two-section patterns cover at most 255 LEDs")
+    pattern = f"#V:02{left:02X}{right:02X}00000000{total:02X}{right:02X}00000000;#I00:{first}#I01:{second}"
+    ee1_pattern_length(pattern)
+    return pattern

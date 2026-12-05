@@ -441,7 +441,7 @@ class LeproCloudLight(LightEntity):
 
     @property
     def _supports_custom_patterns(self) -> bool:
-        """Only E1 eaves lights have a verified native pattern grammar."""
+        """Return whether this light supports custom eaves patterns."""
         return supports_custom_patterns(self.device)
 
     @property
@@ -449,6 +449,13 @@ class LeproCloudLight(LightEntity):
         """Return the reported LED count, or the running pattern's coverage."""
         state = self.coordinator.states.get(self.device_id, {})
         reported = parse_wire_integer(state.get("d53"))
+        ee1 = product_series(self.device).startswith("EE1-")
+        if ee1:
+            if reported is not None and 15 <= reported <= 65535 and reported % 15 == 0:
+                return reported
+            # The app's 90-LED default is for editing before discovery.
+            # Require a real count before writing a pattern to the device.
+            return None
         if reported is not None and 1 <= reported <= 65535:
             return reported
         try:
@@ -459,10 +466,14 @@ class LeproCloudLight(LightEntity):
     def _checked_pattern(self, pattern: str) -> str:
         if not self._supports_custom_patterns:
             raise ServiceValidationError(
-                "Custom patterns are only available for E1 eaves lights"
+                "Custom patterns are only available for E1 or EE1 eaves lights"
             )
         try:
-            validate_pattern(pattern, self._led_count)
+            validate_pattern(
+                pattern,
+                self._led_count,
+                ee1=product_series(self.device).startswith("EE1-"),
+            )
         except PatternError as err:
             raise ServiceValidationError(str(err)) from None
         return pattern.strip()
