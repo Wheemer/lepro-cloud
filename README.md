@@ -99,6 +99,8 @@ Lepro documents device sharing between two email-registered accounts in the same
 3. Sign in to the second account. Open **Me**, tap the inbox in the upper right, and tap **Accept** on the invitation. Check that the shared devices appear.
 4. Sign back in to your primary account in the Lepro app. In Home Assistant, go to **Settings → Devices & services → Add integration → Lepro Cloud** and enter the second account’s email address and password. For an existing entry, use **Configure** to switch accounts.
 
+Sharing a light can leave its saved favourites with the account that created them. If a favourite is missing in Home Assistant, open the shared light in the Lepro app while signed in to the second account and save a copy of the effect to **Favorites** under that account. Then sign back in to your primary account in the app.
+
 ## Using Your Devices
 
 Devices appear under **Settings → Devices & services → Lepro Cloud** and can be added to dashboards or used in automations.
