@@ -585,12 +585,17 @@ def test_mqtt_dispatch_discards_callbacks_from_replaced_client() -> None:
     assert calls == ["new"]
 
 
-def test_individual_favorites_fall_back_to_home_selected_by_apk() -> None:
+def test_individual_favorites_include_home_selected_by_apk() -> None:
     module = _load_client_module()
     api = module.LeproApi.__new__(module.LeproApi)
     coordinator = module.LeproCoordinator.__new__(module.LeproCoordinator)
     coordinator.api = api
-    favourite = {"cid": 3, "name": "Direct favourite"}
+    favourite = {
+        "cid": 3,
+        "name": "Direct favourite",
+        "striplight": {"dp": "d50", "res": "N01:P1000100FF00F210001003CU3V3000640000E1;"},
+    }
+    incompatible = {"cid": 2, "name": "Other family scene"}
     paths = []
 
     async def request(method, path):
@@ -603,22 +608,26 @@ def test_individual_favorites_fall_back_to_home_selected_by_apk() -> None:
         if "/device/list/fid/discovery/" in path:
             return {
                 "list": [
-                    {"did": "strip", "fid": "discovery", "series": "S1-5", "type": 1}
+                    {"did": "strip", "fid": "discovery", "series": "E1-60", "type": 1}
                 ]
             }
         assert "/scene/list/" in path and "/did/strip/" in path
         if "/fid/app-default/" in path and "/cid/0/" in path:
             return {"list": [favourite]}
+        if "/fid/discovery/" in path and "/cid/0/" in path:
+            return {"list": [incompatible]}
         return {"list": []}
 
     api._request = request
     (device,) = asyncio.run(api.async_devices())
     assert device["_family_ids"] == ["discovery"]
-    assert asyncio.run(coordinator._async_device_scenes(device)) == [
+    scenes = asyncio.run(coordinator._async_device_scenes(device))
+    assert scenes == [
+        {**incompatible, "_family_id": "discovery"},
         {**favourite, "_family_id": "app-default"},
     ]
     assert "/fid/discovery/did/strip/cid/0/" in paths[3]
-    assert "/fid/app-default/did/strip/cid/0/" in paths[4]
+    assert "/fid/app-default/did/strip/cid/0/" in paths[5]
 
 
 def test_scene_budget_preserves_first_page_on_initial_s1_load(monkeypatch):

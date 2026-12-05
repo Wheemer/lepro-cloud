@@ -61,7 +61,7 @@ from .protocol import (
     topic_online_probe,
     topic_set,
 )
-from .scenes import effect_family, merge_scenes, selected_effect
+from .scenes import EFFECT_FAMILIES, effect_family, merge_scenes, selected_effect
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -765,6 +765,13 @@ class LeproCoordinator:
                             )
                         )
                     }
+                    # Preserve an APK-defined scene family when the remote
+                    # record supplies a sentinel or an unsupported family.
+                    if (
+                        previous.get("effect") in EFFECT_FAMILIES
+                        and update.get("effect") not in EFFECT_FAMILIES
+                    ):
+                        update.pop("effect", None)
                     previous.update(update)
             configs = list(merged.values())
         self._product_configs = configs
@@ -1025,15 +1032,26 @@ class LeproCoordinator:
                 }
                 if not eligible:
                     continue
+                # GroupViewModel.syncGroupData imports scenes embedded in
+                # the group list before the Favorites screen loads its pages.
+                embedded = group.get("scenes")
                 try:
-                    scenes = await self._collect_scene_pages(
+                    paged = await self._collect_scene_pages(
                         {"fid": fid, "_scene_group_id": gid}
                     )
                 except (LeproApiError, TimeoutError) as err:
                     log_failure(
                         _LOGGER, logging.DEBUG, "Lepro group scenes unavailable", err
                     )
-                    continue
+                    if (
+                        isinstance(err, LeproAuthError)
+                        or getattr(err, "code", None) == -904
+                    ):
+                        continue
+                    paged = []
+                scenes = merge_scenes(
+                    embedded if isinstance(embedded, list) else [], paged
+                )
                 for did in eligible:
                     device = devices[did]
                     family = effect_family(device, getattr(self, "effect_types", {}))
@@ -1060,17 +1078,17 @@ class LeproCoordinator:
         default_family = getattr(
             getattr(self, "api", None), "default_scene_family", None
         )
-        fallback_family = (
+        # The APK requests scenes in its selected home. Seeing records in a
+        # different home does not mean they contain the selected home's favorites.
+        app_family = (
             default_family
             if isinstance(default_family, str)
             and default_family
             and default_family not in families
             else None
         )
-        contexts = [*families, fallback_family] if fallback_family else families
+        contexts = [*families, app_family] if app_family else families
         for family_index, fid in enumerate(contexts, 1):
-            if fid == fallback_family and scenes:
-                break
             key = (str(device.get("did")), str(fid))
             scoped = {**device, "_family_ids": [str(fid)]}
             try:
@@ -1181,10 +1199,9 @@ class LeproCoordinator:
                 break
             scenes = merge_scenes(scenes, page)
             cursors = [
-                int(scene["cid"])
+                value
                 for scene in page
-                if isinstance(scene.get("cid"), int | str)
-                and str(scene["cid"]).isdigit()
+                if (value := parse_wire_integer(scene.get("cid"))) is not None
             ]
             next_cursor = max(cursors, default=cursor)
             if next_cursor <= cursor:
