@@ -155,6 +155,24 @@ def parse_pattern(value: object) -> Pattern:
     raise PatternError("Pattern motion is not one of the Lepro app's modes")
 
 
+def tb1_motion_payloads(value: object) -> dict[str, str]:
+    """Change only the motion suffix of a reported TB1 multicolour palette."""
+    if not isinstance(value, str):
+        return {}
+    try:
+        pattern = parse_pattern(value)
+    except PatternError:
+        return {}
+    if pattern.kind != KIND_RGB or len({c.upper() for c in pattern.colours}) < 2:
+        return {}
+    prefix, _, _ = value.strip().rpartition("U3V3")
+    speed = pattern.speed if pattern.speed is not None else DEFAULT_SPEED
+    return {
+        f"{motion.title()} (motion)": f"{prefix}U3V3{tail.format(s=f'{speed:04X}')};"
+        for motion, tail in MOTIONS.items()
+    }
+
+
 def validate_pattern(
     value: object, led_count: int | None, *, ee1: bool = False
 ) -> Pattern | None:
