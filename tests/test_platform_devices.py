@@ -518,6 +518,54 @@ def test_tb1_uses_app_supplied_multipart_scenes() -> None:
     assert entity.effect is None
 
 
+@pytest.mark.parametrize("series", ["TB1", "TB1-PRO"])
+def test_tb1_motion_keeps_palette_and_brightness(series: str) -> None:
+    light = _load_module("light")
+    coordinator = FakeCoordinator()
+    device = {"type": 1, "series": series}
+    prefix = "N01:P10003FF000000FF000000FFF2100030004000500BB"
+    tails = {
+        "Steady": "000640000E1",
+        "Breathe": "000640000E400B0000000B01664",
+        "Rightward": "0026400B0E1",
+        "Leftward": "0016400B0E1",
+        "Gradient": "100640000E300B0C2O600B0",
+        "Circle": "100640000E1C2O600B0",
+    }
+    state = {"d1": 1, "d2": 2, "d50": f"{prefix}U3V3{tails['Breathe']};", "d52": 437}
+    coordinator.states["light-1"] = state
+    entity = light.LeproCloudLight(coordinator, "light-1", device)
+    entity.hass = FakeHass()
+    assert entity.effect == "Breathe (motion)"
+    assert entity.effect_list == [f"{name} (motion)" for name in tails]
+    for name, tail in tails.items():
+        effect = f"{name} (motion)"
+        asyncio.run(entity.async_turn_on(effect=effect))
+        expected = {"d1": 1, "d2": 2, "d50": f"{prefix}U3V3{tail};", "d52": 437}
+        assert coordinator.commands[-1] == ("light-1", expected)
+        assert state["d50"] == f"{prefix}U3V3{tails['Breathe']};"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        "N01:P10001FFFFFFF2100010019U3V3000640000E1;",
+        "N01:P10001FF9700F2100010054R6U200020054V2000640000E1;",
+    ],
+)
+def test_tb1_motion_requires_compatible_multicolour_palette(payload) -> None:
+    light = _load_module("light")
+    coordinator = FakeCoordinator()
+    coordinator.states["light-1"] = {"d2": 2, "d50": payload}
+    entity = light.LeproCloudLight(coordinator, "light-1", {"type": 1, "series": "TB1"})
+    entity.hass = FakeHass()
+    assert entity.effect_list is None
+    with pytest.raises(ValueError, match="Unknown Lepro effect"):
+        asyncio.run(entity.async_turn_on(effect="Breathe (motion)"))
+    assert coordinator.commands == []
+
+
 def test_striplight_uses_neonlight_scene_fallback() -> None:
     light = _load_module("light")
     coordinator = FakeCoordinator()

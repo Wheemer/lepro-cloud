@@ -38,6 +38,7 @@ from .patterns import (
     custom_name,
     parse_pattern,
     supports_custom_patterns,
+    tb1_motion_payloads,
     validate_pattern,
 )
 from .protocol import (
@@ -48,6 +49,7 @@ from .protocol import (
     DP_WORK_MODE,
     MAX_HA_KELVIN,
     MIN_HA_KELVIN,
+    RGBIC_MULTIPART_SCENE_SERIES,
     WORK_MODE_COLOR,
     WORK_MODE_SCENE,
     WORK_MODE_WHITE,
@@ -315,7 +317,7 @@ class LeproCloudLight(LightEntity):
 
     @property
     def effect_list(self) -> list[str] | None:
-        """Return the device-specific scenes supplied by Lepro Cloud."""
+        """Return the scenes and motions available for this light."""
         effects = self._scene_effects
         return list(effects) or None
 
@@ -372,10 +374,15 @@ class LeproCloudLight(LightEntity):
 
     @property
     def _scene_entries(self) -> dict[str, tuple[str, str, int]]:
-        """Cloud favourites, then patterns saved in Home Assistant."""
+        """Combine cloud favourites, custom patterns and compatible motions."""
         effects = dict(self._cloud_scene_entries)
         for name, (pattern, level) in self._custom_effects.items():
             effects.setdefault(custom_label(name), ("d50", pattern, level))
+        if product_series(self.device) in RGBIC_MULTIPART_SCENE_SERIES:
+            state = self.coordinator.states.get(self.device_id, {})
+            brightness = parse_wire_integer(state.get(DP_RGBIC_BRIGHTNESS)) or 1000
+            for name, payload in tb1_motion_payloads(state.get("d50")).items():
+                effects.setdefault(name, ("d50", payload, brightness))
         return effects
 
     @property
@@ -607,7 +614,11 @@ class LeproCloudLight(LightEntity):
 
         if requested is not None:
             datapoint, value, _ = requested
-            if datapoint == "d50" and requested_name not in self._cloud_scene_entries:
+            if (
+                datapoint == "d50"
+                and self._supports_custom_patterns
+                and requested_name not in self._cloud_scene_entries
+            ):
                 value = self._checked_pattern(value)
             numeric_scene = None
             values.update({DP_WORK_MODE: 2, datapoint: value})

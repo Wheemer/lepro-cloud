@@ -49,7 +49,7 @@ Compatible saved effects retain their complete pattern payload. Controls follow 
 
 ### Table lamps and TV backlights
 
-**TB1, TB1-PRO and TB2** have product-specific scene handling. TB1-family saved multipart patterns are retained when selected from Home Assistant.
+**TB1, TB1-PRO and TB2** have product-specific scene handling. TB1-family saved multipart patterns are retained when selected from Home Assistant. When a TB1 or TB1-PRO reports a compatible multicolour palette, the Effect selector also offers Steady, Breathe, Gradient, Leftward, Rightward and Circle motions. These keep the current colours and segment lengths.
 
 **STV1** TV backlights expose lighting controls and compatible saved effects, with a **Start screen sync** button and additional Status LED and Auto-Toggle Lights switches. Use the button in automations with the **Button: Press** action.
 
