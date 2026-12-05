@@ -143,6 +143,15 @@ def test_validate_requires_the_lights_exact_led_count() -> None:
 class FakeCustomEffects:
     def __init__(self) -> None:
         self.saved: dict[str, dict[str, tuple[str, int]]] = {}
+        self.listeners: list[Any] = []
+
+    def listen(self, listener: Any) -> Any:
+        self.listeners.append(listener)
+        return lambda: self.listeners.remove(listener)
+
+    def _notify(self, did: str) -> None:
+        for listener in list(self.listeners):
+            listener(did)
 
     def effects(self, did: str) -> dict[str, tuple[str, int]]:
         return dict(self.saved.get(did, {}))
@@ -151,9 +160,13 @@ class FakeCustomEffects:
         self, did: str, name: str, pattern: str, brightness: int
     ) -> None:
         self.saved.setdefault(did, {})[name] = (pattern, brightness)
+        self._notify(did)
 
     async def async_remove(self, did: str, name: str) -> bool:
-        return self.saved.get(did, {}).pop(name, None) is not None
+        removed = self.saved.get(did, {}).pop(name, None) is not None
+        if removed:
+            self._notify(did)
+        return removed
 
 
 def _e1_light(
@@ -166,6 +179,7 @@ def _e1_light(
     coordinator.states["light-1"].update(state or {})
     entity = light.LeproCloudLight(coordinator, "light-1", dict(device or E1))
     entity.hass = FakeHass()
+    asyncio.run(entity.async_added_to_hass())
     return entity, coordinator
 
 
@@ -361,3 +375,178 @@ def test_custom_effects_persist_per_entry_and_skip_malformed_records() -> None:
 
     asyncio.run(effects.async_remove_store())
     assert disk["data"] is None
+
+
+def test_custom_effects_notify_listeners_and_track_the_chosen_effect() -> None:
+    effects, _disk = _load_custom_effects(None)
+    asyncio.run(effects.async_load())
+    heard: list[str] = []
+    stop = effects.listen(heard.append)
+
+    asyncio.run(effects.async_set("light-1", "Ends", E1_60_SAMPLES["red_steady"], 500))
+    asyncio.run(effects.async_set("light-1", "Mid", E1_60_SAMPLES["one_red"], 500))
+    assert heard == ["light-1", "light-1"]
+
+    assert effects.selected("light-1") is None
+    assert effects.select("light-1", "Missing") is False
+    assert effects.select("light-1", "Ends") is True
+    assert effects.selected("light-1") == "Ends"
+    assert heard[-1] == "light-1" and len(heard) == 3
+
+    assert asyncio.run(effects.async_remove("light-1", "Mid")) is True
+    assert effects.selected("light-1") == "Ends"
+    assert asyncio.run(effects.async_remove("light-1", "Ends")) is True
+    assert effects.selected("light-1") is None
+
+    stop()
+    asyncio.run(effects.async_set("light-1", "Ends", E1_60_SAMPLES["red_steady"], 500))
+    assert len(heard) == 5
+
+
+E1_DEVICES = {
+    "eaves": {"did": "eaves", **E1},
+    "bulb": {"did": "bulb", "type": 1, "series": "S1-10"},
+    "plug": {"did": "plug", "type": 2, "series": "P1"},
+}
+
+
+def _effect_controls() -> tuple[Any, Any, Any, Any]:
+    effects, _disk = _load_custom_effects(None)
+    asyncio.run(effects.async_load())
+    coordinator = FakeCoordinator()
+    coordinator.devices = dict(E1_DEVICES)
+    coordinator.custom_effects = effects
+    entry = types.SimpleNamespace(runtime_data=coordinator)
+    added: dict[str, list[Any]] = {}
+    for platform in ("select", "button"):
+        module = _load_module(platform)
+        asyncio.run(
+            module.async_setup_entry(
+                None,
+                entry,
+                lambda items, key=platform: added.setdefault(key, []).extend(items),
+            )
+        )
+    (picker,), (delete,) = added["select"], added["button"]
+    asyncio.run(picker.async_added_to_hass())
+    return effects, coordinator, picker, delete
+
+
+def test_only_e1_eaves_lights_get_the_saved_effect_controls() -> None:
+    _effects, _coordinator, picker, delete = _effect_controls()
+
+    assert picker.device_id == delete.device_id == "eaves"
+    assert picker._attr_unique_id == "lepro_cloud_eaves_saved_effect"
+    assert delete._attr_unique_id == "lepro_cloud_eaves_delete_saved_effect"
+    assert picker._attr_entity_category == "config"
+    assert delete._attr_entity_category == "config"
+
+
+def test_saved_effect_controls_keep_stable_ids_and_join_the_lights_device() -> None:
+    _effects, coordinator, picker, delete = _effect_controls()
+    light = _load_module("light").LeproCloudLight(
+        coordinator, "eaves", dict(E1_DEVICES["eaves"])
+    )
+
+    # Changing these would orphan the entities users already have.
+    assert picker._attr_unique_id == "lepro_cloud_eaves_saved_effect"
+    assert delete._attr_unique_id == "lepro_cloud_eaves_delete_saved_effect"
+    ids = {light._attr_unique_id, picker._attr_unique_id, delete._attr_unique_id}
+    assert len(ids) == 3
+    assert (picker._attr_name, picker._attr_icon) == (
+        "Saved effect",
+        "mdi:playlist-star",
+    )
+    assert (delete._attr_name, delete._attr_icon) == (
+        "Delete saved effect",
+        "mdi:delete",
+    )
+    assert picker._attr_has_entity_name and delete._attr_has_entity_name
+    assert (
+        picker._attr_device_info["identifiers"]
+        == delete._attr_device_info["identifiers"]
+        == light._attr_device_info["identifiers"]
+        == {("lepro_cloud", "eaves")}
+    )
+
+
+def test_removed_controls_and_light_stop_following_the_saved_effects() -> None:
+    effects, coordinator, picker, _delete = _effect_controls()
+    coordinator.states["eaves"] = {"online": 1, "d1": 1, "d2": 2, "d53": 60}
+    light = _load_module("light").LeproCloudLight(
+        coordinator, "eaves", dict(E1_DEVICES["eaves"])
+    )
+    light.hass = FakeHass()
+    asyncio.run(light.async_added_to_hass())
+    asyncio.run(effects.async_set("eaves", "Ends", E1_60_SAMPLES["red_off_blue"], 700))
+    assert picker.write_count and light.write_count
+
+    for entity in (picker, light):
+        for unsubscribe in entity.remove_callbacks:
+            unsubscribe()
+    picker_writes, light_writes = picker.write_count, light.write_count
+
+    asyncio.run(effects.async_set("eaves", "Snow", E1_60_SAMPLES["white_dots"], 800))
+    asyncio.run(effects.async_remove("eaves", "Ends"))
+
+    assert (picker.write_count, light.write_count) == (picker_writes, light_writes)
+
+
+def test_controls_are_skipped_without_a_saved_effect_store() -> None:
+    _load_custom_effects(None)
+    coordinator = FakeCoordinator()
+    coordinator.devices = dict(E1_DEVICES)
+    entry = types.SimpleNamespace(runtime_data=coordinator)
+    added: list[Any] = []
+    for platform in ("select", "button"):
+        asyncio.run(_load_module(platform).async_setup_entry(None, entry, added.extend))
+    assert added == []
+
+
+def test_picker_lists_saved_effects_and_delete_removes_the_chosen_one() -> None:
+    effects, _coordinator, picker, delete = _effect_controls()
+    asyncio.run(effects.async_set("eaves", "Ends", E1_60_SAMPLES["red_off_blue"], 700))
+    asyncio.run(effects.async_set("eaves", "Snow", E1_60_SAMPLES["white_dots"], 800))
+
+    assert picker.options == ["Ends (HA)", "Snow (HA)"]
+    assert picker.current_option is None
+    writes = picker.write_count
+
+    asyncio.run(picker.async_select_option("Snow (HA)"))
+    assert picker.current_option == "Snow (HA)"
+    assert picker.write_count == writes + 1
+
+    asyncio.run(delete.async_press())
+    assert effects.effects("eaves") == {"Ends": (E1_60_SAMPLES["red_off_blue"], 700)}
+    assert picker.options == ["Ends (HA)"]
+    assert picker.current_option is None
+
+
+def test_picker_refuses_unknown_effects_and_delete_needs_a_choice() -> None:
+    effects, _coordinator, picker, delete = _effect_controls()
+    asyncio.run(effects.async_set("eaves", "Ends", E1_60_SAMPLES["red_off_blue"], 700))
+
+    with pytest.raises(ServiceValidationError):
+        asyncio.run(picker.async_select_option("Missing (HA)"))
+    with pytest.raises(ServiceValidationError, match="Choose an effect"):
+        asyncio.run(delete.async_press())
+    assert list(effects.effects("eaves")) == ["Ends"]
+
+
+def test_deleting_from_the_picker_updates_the_lights_effect_list() -> None:
+    effects, coordinator, picker, delete = _effect_controls()
+    coordinator.states["eaves"] = {"online": 1, "d1": 1, "d2": 2, "d53": 60}
+    light = _load_module("light").LeproCloudLight(
+        coordinator, "eaves", dict(E1_DEVICES["eaves"])
+    )
+    light.hass = FakeHass()
+    asyncio.run(light.async_added_to_hass())
+    asyncio.run(effects.async_set("eaves", "Ends", E1_60_SAMPLES["red_off_blue"], 700))
+    assert light.effect_list == ["Ends (HA)"]
+    writes = light.write_count
+
+    asyncio.run(picker.async_select_option("Ends (HA)"))
+    asyncio.run(delete.async_press())
+
+    assert light.effect_list in (None, [])
+    assert light.write_count > writes

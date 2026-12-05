@@ -1076,7 +1076,10 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             await hass.async_block_till_done()
             after = entity_registry.async_entries_for_config_entry(registry, entry.entry_id)
             self.assertIsNone(registry.async_get(old_switch.entity_id))
-            self.assertEqual({item.domain for item in after}, {"light", "binary_sensor"})
+            self.assertEqual(
+                {item.domain for item in after},
+                {"light", "binary_sensor", "select", "button"},
+            )
             light_id = next(item.entity_id for item in after if item.domain == "light")
             self.assertEqual(hass.states.get(light_id).attributes["supported_color_modes"], ["color_temp", "hs"])
             # Stale capability metadata must not survive another upgrade/reload.
@@ -1142,7 +1145,10 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             await hass.async_block_till_done()
             registry = entity_registry.async_get(hass)
             entries = entity_registry.async_entries_for_config_entry(registry, entry.entry_id)
-            self.assertEqual({item.domain for item in entries}, {"light", "binary_sensor"})
+            self.assertEqual(
+                {item.domain for item in entries},
+                {"light", "binary_sensor", "select", "button"},
+            )
             entity_id = next(item.entity_id for item in entries if item.domain == "light")
             for cycle in range(2):
                 co = entry.runtime_data
@@ -1243,6 +1249,84 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(payload["d50"], "N01:P1000100FF00F210001001EU3V3000640000E1;")
                     self.assertEqual(payload["d52"], 1000)
                     self.assertNotIn("d5", payload)
+            self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
+
+    async def test_e1_saved_effect_is_chosen_and_deleted_from_the_device_page(self):
+        from homeassistant.exceptions import ServiceValidationError
+
+        hass = await self._prepare_platforms()
+        kwargs = {
+            "domain": "lepro_cloud", "title": "E1 delete saved effect",
+            "data": self.entry.data, "options": {}, "source": "user",
+            "unique_id": self.entry.unique_id, "version": 1, "minor_version": 1,
+            "discovery_keys": MappingProxyType({}), "subentries_data": [],
+        }
+        entry = ConfigEntry(**{
+            key: value for key, value in kwargs.items()
+            if key in inspect.signature(ConfigEntry).parameters
+        })
+        green = "N01:P1000100FF00F210001001EU3V3000640000E1;"
+        red = "N01:P10001FF0000F210001001EU3V3000640000E1;"
+
+        async def start(co):
+            co.devices = {"e1": {
+                "type": 1, "did": "e1", "series": "E1-30", "name": "Eaves",
+                "_color_picker": "diyEaves",
+            }}
+            co.client = Broker()
+            co.connected = True
+            co._fresh = {"e1"}
+            co.states = {"e1": {"online": 1, "d1": 1, "d2": 2, "d52": 1000, "d53": 30}}
+
+        with patch.object(client.LeproCoordinator, "async_start", start):
+            await hass.config_entries.async_add(entry)
+            await hass.async_block_till_done()
+            entities = entity_registry.async_entries_for_config_entry(
+                entity_registry.async_get(hass), entry.entry_id
+            )
+            ids = {item.domain: item.entity_id for item in entities}
+            light_id, select_id, button_id = ids["light"], ids["select"], ids["button"]
+            for name, pattern in (("Green", green), ("Red", red)):
+                await hass.services.async_call(
+                    "lepro_cloud", "save_effect",
+                    {"entity_id": light_id, "name": name, "pattern": pattern},
+                    blocking=True,
+                )
+            await hass.async_block_till_done()
+            self.assertEqual(
+                hass.states.get(select_id).attributes["options"],
+                ["Green (HA)", "Red (HA)"],
+            )
+            self.assertEqual(hass.states.get(select_id).state, "unknown")
+
+            # Nothing chosen yet: the button refuses rather than guessing.
+            with self.assertRaises(ServiceValidationError):
+                await hass.services.async_call(
+                    "button", "press", {"entity_id": button_id}, blocking=True
+                )
+            sent = len(entry.runtime_data.client.messages)
+
+            await hass.services.async_call(
+                "select", "select_option",
+                {"entity_id": select_id, "option": "Green (HA)"}, blocking=True,
+            )
+            await hass.async_block_till_done()
+            self.assertEqual(hass.states.get(select_id).state, "Green (HA)")
+            await hass.services.async_call(
+                "button", "press", {"entity_id": button_id}, blocking=True
+            )
+            await hass.async_block_till_done()
+
+            self.assertEqual(hass.states.get(select_id).attributes["options"], ["Red (HA)"])
+            self.assertEqual(hass.states.get(select_id).state, "unknown")
+            attrs = hass.states.get(light_id).attributes
+            self.assertEqual(attrs["custom_effects"], ["Red (HA)"])
+            self.assertNotIn("Green (HA)", attrs["effect_list"])
+            self.assertEqual(
+                entry.runtime_data.custom_effects.effects("e1"), {"Red": (red, 1000)}
+            )
+            # Choosing and deleting is local; nothing is sent to the light.
+            self.assertEqual(len(entry.runtime_data.client.messages), sent)
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
     async def test_e1_partial_metadata_cannot_remove_colour_and_saved_effects(self):
