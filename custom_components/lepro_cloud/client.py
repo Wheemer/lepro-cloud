@@ -1516,7 +1516,8 @@ class LeproCoordinator:
         )
         for did in missing:
             self._query_device(did)
-            if is_light(self.devices[did]):
+            device = self.devices[did]
+            if is_light(device) and product_series(device).startswith("S1-"):
                 self._probe_online(did)
         if attempt < 2:
             self._initial_state_timer = self.hass.loop.call_later(
