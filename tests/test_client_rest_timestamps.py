@@ -344,8 +344,10 @@ def test_scene_response_keeps_apk_list_and_logs_only_counts(caplog) -> None:
     assert "private" not in caplog.text
 
 
-@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
-def test_s1_empty_first_page_uses_unpaginated_apk_v2_list(series: str) -> None:
+@pytest.mark.parametrize("series", ["S1-5", "S1-30", "S1-PRO-5", "S2-5", "TB1", None])
+def test_light_empty_first_page_uses_unpaginated_apk_v2_list(
+    series: str | None,
+) -> None:
     client = _load_client_module()
     favourite = {
         "id": 4,
@@ -361,7 +363,7 @@ def test_s1_empty_first_page_uses_unpaginated_apk_v2_list(series: str) -> None:
     )
     co = client.LeproCoordinator.__new__(client.LeproCoordinator)
     co.api = _api(client, session)
-    device = {"did": "strip", "_family_ids": ["home"], "series": series}
+    device = {"did": "strip", "_family_ids": ["home"], "series": series, "type": 1}
 
     assert asyncio.run(co._collect_scene_pages(device)) == [favourite]
     v3, v2 = session.requests
@@ -370,13 +372,18 @@ def test_s1_empty_first_page_uses_unpaginated_apk_v2_list(series: str) -> None:
     assert "/v2/scene/list/fid/home/did/strip/timestamp/" in v2["url"]
 
 
-@pytest.mark.parametrize("series,group", [("S2-5", None), ("S1-5", "group")])
-def test_v2_fallback_is_limited_to_direct_s1_scenes(series, group) -> None:
+@pytest.mark.parametrize("device_type,group", [(2, None), (1, "group")])
+def test_v2_fallback_skips_plugs_and_groups(device_type, group) -> None:
     client = _load_client_module()
     session = RecordingSession([FakeResponse({"code": 0, "data": {"list": []}})])
     co = client.LeproCoordinator.__new__(client.LeproCoordinator)
     co.api = _api(client, session)
-    device = {"did": "strip", "fid": "home", "series": series, "_scene_group_id": group}
+    device = {
+        "did": "strip",
+        "fid": "home",
+        "type": device_type,
+        "_scene_group_id": group,
+    }
     assert asyncio.run(co._collect_scene_pages(device)) == []
     assert len(session.requests) == 1
 
@@ -391,7 +398,7 @@ def test_s1_v2_unavailable_keeps_successful_empty_v3_result() -> None:
     )
     co = client.LeproCoordinator.__new__(client.LeproCoordinator)
     co.api = _api(client, session)
-    device = {"did": "strip", "fid": "home", "series": "S1-30"}
+    device = {"did": "strip", "fid": "home", "series": "S1-30", "type": 1}
     assert asyncio.run(co._collect_scene_pages(device)) == []
     assert len(session.requests) == 2
 
@@ -422,7 +429,7 @@ def test_device_scene_loader_follows_the_app_cursor() -> None:
 
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
     coordinator.api = types.SimpleNamespace(async_device_scenes=async_device_scenes)
-    coordinator.devices = {"device-1": {"did": "device-1"}}
+    coordinator.devices = {"device-1": {"did": "device-1", "type": 1}}
 
     asyncio.run(coordinator._load_device_scenes())
     assert calls == [0, 2, 3]
