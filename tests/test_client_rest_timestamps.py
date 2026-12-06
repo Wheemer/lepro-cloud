@@ -344,6 +344,58 @@ def test_scene_response_keeps_apk_list_and_logs_only_counts(caplog) -> None:
     assert "private" not in caplog.text
 
 
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_empty_first_page_uses_unpaginated_apk_v2_list(series: str) -> None:
+    client = _load_client_module()
+    favourite = {
+        "id": 4,
+        "cid": 7,
+        "groupName": "Favourite",
+        "striplight": {"dp": "d50", "res": "original-pattern"},
+    }
+    session = RecordingSession(
+        [
+            FakeResponse({"code": 0, "data": {"list": []}}),
+            FakeResponse({"code": 0, "data": {"list": [favourite]}}),
+        ]
+    )
+    co = client.LeproCoordinator.__new__(client.LeproCoordinator)
+    co.api = _api(client, session)
+    device = {"did": "strip", "_family_ids": ["home"], "series": series}
+
+    assert asyncio.run(co._collect_scene_pages(device)) == [favourite]
+    v3, v2 = session.requests
+    assert v3["method"] == v2["method"] == "GET"
+    assert "/v3/scene/list/fid/home/did/strip/cid/0/limit/6/timestamp/" in v3["url"]
+    assert "/v2/scene/list/fid/home/did/strip/timestamp/" in v2["url"]
+
+
+@pytest.mark.parametrize("series,group", [("S2-5", None), ("S1-5", "group")])
+def test_v2_fallback_is_limited_to_direct_s1_scenes(series, group) -> None:
+    client = _load_client_module()
+    session = RecordingSession([FakeResponse({"code": 0, "data": {"list": []}})])
+    co = client.LeproCoordinator.__new__(client.LeproCoordinator)
+    co.api = _api(client, session)
+    device = {"did": "strip", "fid": "home", "series": series, "_scene_group_id": group}
+    assert asyncio.run(co._collect_scene_pages(device)) == []
+    assert len(session.requests) == 1
+
+
+def test_s1_v2_unavailable_keeps_successful_empty_v3_result() -> None:
+    client = _load_client_module()
+    session = RecordingSession(
+        [
+            FakeResponse({"code": 0, "data": {"list": []}}),
+            FakeResponse({"code": 0, "data": {"list": []}}, status=404),
+        ]
+    )
+    co = client.LeproCoordinator.__new__(client.LeproCoordinator)
+    co.api = _api(client, session)
+    device = {"did": "strip", "fid": "home", "series": "S1-30"}
+    assert asyncio.run(co._collect_scene_pages(device)) == []
+    assert len(session.requests) == 2
+
+
 def test_scene_lookup_missing_home_is_not_an_empty_catalog() -> None:
     client = _load_client_module()
     session = RecordingSession([])
