@@ -525,22 +525,38 @@ class LeproApi:
         target = gid or device.get("did")
         scope = "gid" if gid else "did"
         if not fid or not target:
-            return []
+            raise LeproResponseError(
+                "Lepro scene lookup is missing its home or target",
+                reason="missing_scene_context",
+                region=self.region,
+            )
         result = await self._request(
             "GET",
             f"/v3/scene/list/fid/{fid}/{scope}/{target}/cid/{cursor}/limit/6/"
             f"timestamp/{_now_seconds()}",
         )
         raw = result.get("list")
-        if isinstance(raw, list):
-            scenes = [scene for scene in raw if isinstance(scene, dict)]
-            if scenes and len(scenes) != len(raw):
-                _LOGGER.debug(
-                    "Lepro scene page skipped malformed records: skipped=%d",
-                    len(raw) - len(scenes),
-                )
-                return scenes
-        return _as_list(result)
+        if not isinstance(raw, list):
+            raise LeproResponseError(
+                "Lepro scene response has no valid list",
+                reason="invalid_scene_list",
+                region=self.region,
+            )
+        scenes = [scene for scene in raw if isinstance(scene, dict)]
+        _LOGGER.debug(
+            "Lepro scene response: scope=%s first_page=%s returned=%d accepted=%d",
+            "group" if gid else "device",
+            cursor == 0,
+            len(raw),
+            len(scenes),
+        )
+        if raw and not scenes:
+            raise LeproResponseError(
+                "Lepro scene response contains no valid records",
+                reason="invalid_scene_list",
+                region=self.region,
+            )
+        return scenes
 
     async def async_product_configs(self) -> list[dict[str, Any]]:
         """Download the app's public product-to-effect mapping."""

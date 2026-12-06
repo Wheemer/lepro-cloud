@@ -324,6 +324,35 @@ def test_device_scene_url_uses_the_app_scene_endpoint(monkeypatch: Any) -> None:
     )
 
 
+def test_scene_response_keeps_apk_list_and_logs_only_counts(caplog) -> None:
+    client = _load_client_module()
+    favorite = {
+        "id": 7,
+        "cid": 9,
+        "groupName": "private favorite",
+        "striplight": {"dp": "d50", "res": "private payload"},
+    }
+    session = RecordingSession(
+        [FakeResponse({"code": 0, "data": {"list": [favorite, None]}})]
+    )
+    api = _api(client, session)
+    with caplog.at_level("DEBUG", logger=client.__name__):
+        assert asyncio.run(
+            api.async_device_scenes({"fid": "private home", "did": "private strip"})
+        ) == [favorite]
+    assert "scope=device first_page=True returned=2 accepted=1" in caplog.text
+    assert "private" not in caplog.text
+
+
+def test_scene_lookup_missing_home_is_not_an_empty_catalog() -> None:
+    client = _load_client_module()
+    session = RecordingSession([])
+    api = _api(client, session)
+    with pytest.raises(client.LeproResponseError, match="missing its home or target"):
+        asyncio.run(api.async_device_scenes({"did": "strip"}))
+    assert not session.requests
+
+
 def test_device_scene_loader_follows_the_app_cursor() -> None:
     client_module = _load_client_module()
     calls: list[int] = []
@@ -597,7 +626,10 @@ def test_individual_favorites_include_home_selected_by_apk() -> None:
     favourite = {
         "cid": 3,
         "name": "Direct favourite",
-        "striplight": {"dp": "d50", "res": "N01:P1000100FF00F210001003CU3V3000640000E1;"},
+        "striplight": {
+            "dp": "d50",
+            "res": "N01:P1000100FF00F210001003CU3V3000640000E1;",
+        },
     }
     incompatible = {"cid": 2, "name": "Other family scene"}
     paths = []
