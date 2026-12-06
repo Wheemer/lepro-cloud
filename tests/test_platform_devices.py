@@ -739,7 +739,9 @@ def test_numeric_favorites_use_named_brightness_and_survive_dimming() -> None:
     assert entity.effect == "Mid"
 
 
-@pytest.mark.parametrize("group_source", ["paged", "embedded", "embedded_page_error"])
+@pytest.mark.parametrize(
+    "group_source", ["paged", "embedded", "embedded_page_error", "device_ids"]
+)
 def test_group_favorites_load_and_play_for_compatible_light_members(
     group_source: str,
 ) -> None:
@@ -753,7 +755,7 @@ def test_group_favorites_load_and_play_for_compatible_light_members(
     co.devices = {
         did: {"did": did, "type": 1, "series": series, "_family_ids": ["home"]}
         for did, series in (
-            ("one", "E1-60"),
+            ("one", "S1-30"),
             ("two", "S1-5"),
             ("bulb", "B1"),
             ("ceiling", "T1"),
@@ -789,8 +791,15 @@ def test_group_favorites_load_and_play_for_compatible_light_members(
                 "list": [
                     {
                         "gid": "group",
-                        "scenes": [] if group_source == "paged" else [favorite],
-                        "devicesInfo": [
+                        "scenes": []
+                        if group_source in {"paged", "device_ids"}
+                        else [favorite],
+                        "devices": ["one", "two", "bulb", "ceiling", "plug"]
+                        if group_source == "device_ids"
+                        else None,
+                        "devicesInfo": []
+                        if group_source == "device_ids"
+                        else [
                             {"did": did}
                             for did in ("one", "two", "bulb", "ceiling", "plug")
                         ],
@@ -801,7 +810,9 @@ def test_group_favorites_load_and_play_for_compatible_light_members(
         if "/gid/group/cid/0/limit/6/" in path:
             if group_source == "embedded_page_error":
                 raise client.LeproApiError("group scene request unavailable")
-            return {"list": [favorite] if group_source == "paged" else []}
+            return {
+                "list": [favorite] if group_source in {"paged", "device_ids"} else []
+            }
         assert "/did/" in path or "/gid/group/cid/1/limit/6/" in path
         return {"list": []}
 
@@ -809,7 +820,7 @@ def test_group_favorites_load_and_play_for_compatible_light_members(
     asyncio.run(co._load_device_scenes())
     assert sum("/group/list/" in path for path in calls) == 1
     assert sum("/gid/group/" in path for path in calls) == (
-        2 if group_source == "paged" else 1
+        2 if group_source in {"paged", "device_ids"} else 1
     )
     assert not any("/gid/unrelated/" in path for path in calls)
     controls = FakeCoordinator()

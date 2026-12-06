@@ -525,22 +525,38 @@ class LeproApi:
         target = gid or device.get("did")
         scope = "gid" if gid else "did"
         if not fid or not target:
-            return []
+            raise LeproResponseError(
+                "Lepro scene lookup is missing its home or target",
+                reason="missing_scene_context",
+                region=self.region,
+            )
         result = await self._request(
             "GET",
             f"/v3/scene/list/fid/{fid}/{scope}/{target}/cid/{cursor}/limit/6/"
             f"timestamp/{_now_seconds()}",
         )
         raw = result.get("list")
-        if isinstance(raw, list):
-            scenes = [scene for scene in raw if isinstance(scene, dict)]
-            if scenes and len(scenes) != len(raw):
-                _LOGGER.debug(
-                    "Lepro scene page skipped malformed records: skipped=%d",
-                    len(raw) - len(scenes),
-                )
-                return scenes
-        return _as_list(result)
+        if not isinstance(raw, list):
+            raise LeproResponseError(
+                "Lepro scene response has no valid list",
+                reason="invalid_scene_list",
+                region=self.region,
+            )
+        scenes = [scene for scene in raw if isinstance(scene, dict)]
+        _LOGGER.debug(
+            "Lepro scene response: scope=%s first_page=%s returned=%d accepted=%d",
+            "group" if gid else "device",
+            cursor == 0,
+            len(raw),
+            len(scenes),
+        )
+        if raw and not scenes:
+            raise LeproResponseError(
+                "Lepro scene response contains no valid records",
+                reason="invalid_scene_list",
+                region=self.region,
+            )
+        return scenes
 
     async def async_product_configs(self) -> list[dict[str, Any]]:
         """Download the app's public product-to-effect mapping."""
@@ -964,7 +980,10 @@ class LeproCoordinator:
         """Load app scenes without making device discovery unavailable."""
         device_items = list(self.devices.items())
         results = await asyncio.gather(
-            *(self._async_device_scenes(device) for _, device in device_items),
+            *(
+                self._async_device_scenes({**device, "did": did})
+                for did, device in device_items
+            ),
             return_exceptions=True,
         )
         for (did, device), result in zip(device_items, results, strict=True):
@@ -1011,8 +1030,11 @@ class LeproCoordinator:
         for did, device in self.devices.items():
             if not is_light(device):
                 continue
-            for fid in device.get("_family_ids") or []:
-                by_family.setdefault(fid, {})[did] = device
+            families = device.get("_family_ids")
+            if isinstance(families, list):
+                for fid in families:
+                    if isinstance(fid, str) and fid.strip():
+                        by_family.setdefault(fid, {})[did] = device
 
         for fid, devices in by_family.items():
             try:
@@ -1022,13 +1044,26 @@ class LeproCoordinator:
                 continue
             for group in groups:
                 gid = group.get("gid")
-                members = group.get("devicesInfo")
-                if not gid or not isinstance(members, list):
+                if not gid:
                     continue
+                # The APK's group editor identifies members by the device
+                # IDs in GroupEntity.devices. Details may be absent.
+                member_ids = group.get("devices")
+                if not isinstance(member_ids, list) or not member_ids:
+                    details = group.get("devicesInfo")
+                    member_ids = (
+                        [
+                            member.get("did")
+                            for member in details
+                            if isinstance(member, dict)
+                        ]
+                        if isinstance(details, list)
+                        else []
+                    )
                 eligible = {
-                    str(member.get("did"))
-                    for member in members
-                    if isinstance(member, dict) and str(member.get("did")) in devices
+                    str(member)
+                    for member in member_ids
+                    if isinstance(member, (str, int)) and str(member) in devices
                 }
                 if not eligible:
                     continue
@@ -1067,27 +1102,29 @@ class LeproCoordinator:
         self, device: Mapping[str, Any]
     ) -> list[dict[str, Any]]:
         """Load scenes in every discovered family context, like app selection."""
-        families = device.get("_family_ids")
-        if not isinstance(families, list) or not families:
+        discovered = device.get("_family_ids")
+        families = (
+            [fid for fid in discovered if isinstance(fid, str) and fid.strip()]
+            if isinstance(discovered, list)
+            else []
+        )
+        reported = device.get("fid")
+        if not families and isinstance(reported, (str, int)) and str(reported).strip():
+            families.append(str(reported))
+        default_family = getattr(
+            getattr(self, "api", None), "default_scene_family", None
+        )
+        # The app uses the selected home even when the device record omits it.
+        if isinstance(default_family, str) and default_family.strip():
+            families.append(default_family)
+        contexts = list(dict.fromkeys(families))
+        if not contexts:
             return await self._collect_scene_pages(device)
         cache = getattr(self, "_family_scene_cache", {})
         self._family_scene_cache = cache
         scenes: list[dict[str, Any]] = []
         had_result = False
         failure: LeproApiError | None = None
-        default_family = getattr(
-            getattr(self, "api", None), "default_scene_family", None
-        )
-        # The APK requests scenes in its selected home. Seeing records in a
-        # different home does not mean they contain the selected home's favorites.
-        app_family = (
-            default_family
-            if isinstance(default_family, str)
-            and default_family
-            and default_family not in families
-            else None
-        )
-        contexts = [*families, app_family] if app_family else families
         for family_index, fid in enumerate(contexts, 1):
             key = (str(device.get("did")), str(fid))
             scoped = {**device, "_family_ids": [str(fid)]}
