@@ -324,6 +324,33 @@ def test_device_scene_url_uses_the_app_scene_endpoint(monkeypatch: Any) -> None:
     )
 
 
+def test_scene_request_encodes_ids_as_individual_path_segments(
+    monkeypatch: Any,
+) -> None:
+    client = _load_client_module()
+    monkeypatch.setattr(client.time, "time", lambda: 1720000000.789)
+    session = RecordingSession(
+        [FakeResponse({"code": 0, "data": {"list": []}}) for _ in range(3)]
+    )
+    api = _api(client, session)
+
+    async def request_catalogues() -> None:
+        device = {"fid": "home/?", "did": "strip#%"}
+        await api.async_device_scenes(device)
+        await api.async_legacy_device_scenes(device)
+        await api.async_device_scenes({"fid": "home/?", "_scene_group_id": "group/#"})
+
+    asyncio.run(request_catalogues())
+    assert [
+        request["url"].removeprefix("https://api.example.invalid")
+        for request in session.requests
+    ] == [
+        "/v3/scene/list/fid/home%2F%3F/did/strip%23%25/cid/0/limit/6/timestamp/1720000000",
+        "/v2/scene/list/fid/home%2F%3F/did/strip%23%25/timestamp/1720000000",
+        "/v3/scene/list/fid/home%2F%3F/gid/group%2F%23/cid/0/limit/6/timestamp/1720000000",
+    ]
+
+
 def test_v3_and_v2_scene_requests_use_android_headers(monkeypatch: Any) -> None:
     client = _load_client_module()
     monkeypatch.setattr(client.time, "time", lambda: 1720000000.789)

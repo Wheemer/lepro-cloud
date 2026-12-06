@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import paho.mqtt.client as mqtt
 from aiohttp import ClientError
@@ -550,7 +550,8 @@ class LeproApi:
             )
         result = await self._request(
             "GET",
-            f"/v3/scene/list/fid/{fid}/{scope}/{target}/cid/{cursor}/limit/6/"
+            f"/v3/scene/list/fid/{quote(str(fid), safe='')}/{scope}/"
+            f"{quote(str(target), safe='')}/cid/{cursor}/limit/6/"
             f"timestamp/{_now_seconds()}",
         )
         return self._scene_response(
@@ -575,7 +576,9 @@ class LeproApi:
                 region=self.region,
             )
         result = await self._request(
-            "GET", f"/v2/scene/list/fid/{fid}/did/{did}/timestamp/{_now_seconds()}"
+            "GET",
+            f"/v2/scene/list/fid/{quote(str(fid), safe='')}/did/"
+            f"{quote(str(did), safe='')}/timestamp/{_now_seconds()}",
         )
         return self._scene_response(result, scope="device_v2", first_page=True)
 
