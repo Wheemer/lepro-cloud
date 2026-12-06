@@ -542,7 +542,7 @@ class LeproApi:
     async def async_legacy_device_scenes(
         self, device: Mapping[str, Any]
     ) -> list[dict[str, Any]]:
-        """Read the APK's unpaginated v2 list for a direct S1 lookup."""
+        """Read the APK's unpaginated v2 list for a direct device lookup."""
         families = device.get("_family_ids")
         fid = (
             families[0]
@@ -1128,7 +1128,7 @@ class LeproCoordinator:
                     device["scenes"] = merge_scenes(device["scenes"], group_scenes)
 
     async def _async_device_scenes(
-        self, device: Mapping[str, Any]
+        self, device: dict[str, Any]
     ) -> list[dict[str, Any]]:
         """Load scenes in every discovered family context, like app selection."""
         discovered = device.get("_family_ids")
@@ -1213,7 +1213,7 @@ class LeproCoordinator:
         return scenes
 
     async def _collect_scene_pages(
-        self, device: Mapping[str, Any]
+        self, device: dict[str, Any]
     ) -> list[dict[str, Any]]:
         scenes: list[dict[str, Any]] = []
         cursor = 0
@@ -1262,12 +1262,10 @@ class LeproCoordinator:
                     scenes,
                 )
             if not page:
-                series = product_series(device)
                 if (
                     cursor == 0
                     and not device.get("_scene_group_id")
-                    and series.startswith("S1-")
-                    and series.removeprefix("S1-").isdigit()
+                    and is_light(device)
                 ):
                     try:
                         async with asyncio.timeout_at(deadline):
