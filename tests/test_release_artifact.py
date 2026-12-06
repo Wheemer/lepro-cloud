@@ -1,5 +1,6 @@
 """Offline checks for archive integrity and the manual release gate."""
 
+import zipfile
 from copy import deepcopy
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -68,3 +69,19 @@ def test_packaged_icon_has_complete_crc_checked_png_data():
     for invalid in (data[:8], data[:-8], b"not an image"):
         with pytest.raises(ValueError):
             release.validate_png(invalid)
+
+
+def test_release_zip_packages_every_integration_file(tmp_path):
+    release = load("build_release")
+    archive_path = tmp_path / "lepro_cloud.zip"
+    release.build(archive_path)
+    with zipfile.ZipFile(archive_path) as archive:
+        packaged = set(archive.namelist())
+    shipped = {
+        path.relative_to(release.COMPONENT).as_posix()
+        for path in release.COMPONENT.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+    # A file left out of the ZIP is missing for every HACS install, as
+    # services.yaml was in v0.2.5 and v0.2.6.
+    assert shipped <= packaged, sorted(shipped - packaged)
