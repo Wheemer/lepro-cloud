@@ -158,7 +158,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == 2
+    assert len(mqtt_client.publishes) == 3
     topic, payload, qos = mqtt_client.publishes[0]
     assert topic == "le/123/prp/get"
     assert qos == 0
@@ -166,6 +166,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     assert isinstance(request["id"], int)
     assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
     assert json.loads(mqtt_client.publishes[1][1])["d"] == ["d53"]
+    assert mqtt_client.publishes[2] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
 
     coordinator._on_message(
         mqtt_client,
@@ -177,13 +178,13 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     coordinator._retry_missing_state(mqtt_client, 1)
     assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
 
-    # Model strict firmware that replies only to the APK's startup request.
+    # A power reply to the read-only probe makes the light available.
     assert not coordinator.device_available("123")
     coordinator._on_message(
         mqtt_client,
         None,
         types.SimpleNamespace(
-            topic="le/123/prp/getr", payload=b'{"d":{"d1":0,"d52":600}}'
+            topic="le/123/prp/dsr/app/getr", payload=b'{"d":{"d1":0}}'
         ),
     )
     assert coordinator.device_available("123")

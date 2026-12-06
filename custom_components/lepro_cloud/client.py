@@ -1448,7 +1448,7 @@ class LeproCoordinator:
             len(self.devices),
         )
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
-        for did in self.devices:
+        for did, device in self.devices.items():
             for topic in subscription_topics(did):
                 self._check_subscription(client.subscribe(topic, qos=0))
             if not self._publish_state_query(client, did):
@@ -1456,6 +1456,8 @@ class LeproCoordinator:
                     self._set_transport_state, client, False
                 )
                 self._request_refresh()
+            elif is_light(device) and product_series(device).startswith("S1-"):
+                self._probe_online(did)
         secret = getattr(getattr(self, "api", None), "secret", None)
         if secret:
             self._check_subscription(
@@ -1828,6 +1830,10 @@ class LeproCoordinator:
             return
         if result is not None and result.rc != mqtt.MQTT_ERR_SUCCESS:
             _LOGGER.debug("Lepro online probe rejected: code=%s", safe_code(result.rc))
+        else:
+            _LOGGER.debug(
+                "Lepro online probe queued: device=%s", device_index(self.devices, did)
+            )
 
     def _schedule_command_timeout(self, identifier: int) -> None:
         if self._stopping:
