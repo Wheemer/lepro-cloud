@@ -535,6 +535,35 @@ class LeproApi:
             f"/v3/scene/list/fid/{fid}/{scope}/{target}/cid/{cursor}/limit/6/"
             f"timestamp/{_now_seconds()}",
         )
+        return self._scene_response(
+            result, scope="group" if gid else "device", first_page=cursor == 0
+        )
+
+    async def async_legacy_device_scenes(
+        self, device: Mapping[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Read the APK's unpaginated v2 list for a direct S1 lookup."""
+        families = device.get("_family_ids")
+        fid = (
+            families[0]
+            if isinstance(families, list) and families
+            else device.get("fid")
+        )
+        did = device.get("did")
+        if not fid or not did:
+            raise LeproResponseError(
+                "Lepro scene lookup is missing its home or target",
+                reason="missing_scene_context",
+                region=self.region,
+            )
+        result = await self._request(
+            "GET", f"/v2/scene/list/fid/{fid}/did/{did}/timestamp/{_now_seconds()}"
+        )
+        return self._scene_response(result, scope="device_v2", first_page=True)
+
+    def _scene_response(
+        self, result: Mapping[str, Any], *, scope: str, first_page: bool
+    ) -> list[dict[str, Any]]:
         raw = result.get("list")
         if not isinstance(raw, list):
             raise LeproResponseError(
@@ -545,8 +574,8 @@ class LeproApi:
         scenes = [scene for scene in raw if isinstance(scene, dict)]
         _LOGGER.debug(
             "Lepro scene response: scope=%s first_page=%s returned=%d accepted=%d",
-            "group" if gid else "device",
-            cursor == 0,
+            scope,
+            first_page,
             len(raw),
             len(scenes),
         )
@@ -1233,6 +1262,24 @@ class LeproCoordinator:
                     scenes,
                 )
             if not page:
+                series = product_series(device)
+                if (
+                    cursor == 0
+                    and not device.get("_scene_group_id")
+                    and series.startswith("S1-")
+                    and series.removeprefix("S1-").isdigit()
+                ):
+                    try:
+                        async with asyncio.timeout_at(deadline):
+                            return merge_scenes(
+                                await self.api.async_legacy_device_scenes(device)
+                            )
+                    except LeproAuthError:
+                        raise
+                    except (LeproApiError, TimeoutError) as err:
+                        log_failure(
+                            _LOGGER, logging.DEBUG, "Lepro v2 scenes unavailable", err
+                        )
                 break
             scenes = merge_scenes(scenes, page)
             cursors = [
