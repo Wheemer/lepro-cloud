@@ -324,6 +324,44 @@ def test_device_scene_url_uses_the_app_scene_endpoint(monkeypatch: Any) -> None:
     )
 
 
+def test_v3_and_v2_scene_requests_use_android_headers(monkeypatch: Any) -> None:
+    client = _load_client_module()
+    monkeypatch.setattr(client.time, "time", lambda: 1720000000.789)
+    session = RecordingSession(
+        [FakeResponse({"code": 0, "data": {"list": []}}) for _ in range(4)]
+    )
+    api = _api(client, session)
+    api.token = "fixture-token"
+    device = {"fid": "home", "did": "light"}
+
+    async def request_catalogues() -> None:
+        await api.async_device_scenes(device)
+        await api.async_legacy_device_scenes(device)
+        await api.async_device_scenes({"fid": "home", "_scene_group_id": "group"})
+        await api.async_profile()
+
+    asyncio.run(request_catalogues())
+    expected = {
+        "App-Name": "Lepro",
+        "App-Version": "1.0.9.270",
+        "Authorization": "Bearer fixture-token",
+        "Device-Model": "google/panther/Pixel 7/14",
+        "Device-System": "14",
+        "GMT": "+0",
+        "Language": "en",
+        "Platform": "2",
+        "Screen-Size": "1080*2400",
+        "Slanguage": "en",
+        "Timestamp": "1720000000",
+        "User-Agent": "LE/1.0.9.270 (Android; google/panther/Pixel 7/14; OkHttp/4.2.1)",
+    }
+    assert all(request["headers"] == expected for request in session.requests[:3])
+    profile_headers = session.requests[-1]["headers"]
+    assert profile_headers["token"] == "fixture-token"
+    assert "Home Assistant" in profile_headers["User-Agent"]
+    assert "Device-Model" not in profile_headers
+
+
 def test_scene_response_keeps_apk_list_and_logs_only_counts(caplog) -> None:
     client = _load_client_module()
     favorite = {
