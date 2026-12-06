@@ -409,6 +409,41 @@ def test_scene_response_keeps_apk_list_and_logs_only_counts(caplog) -> None:
     assert "private" not in caplog.text
 
 
+def test_empty_catalogue_logs_context_and_source_counts_without_private_data(caplog):
+    client = _load_client_module()
+    session = RecordingSession(
+        [FakeResponse({"code": 0, "data": {"list": []}}) for _ in range(3)]
+    )
+    co = client.LeproCoordinator.__new__(client.LeproCoordinator)
+    co.api = _api(client, session)
+    co.api.token = "private-token"
+    co.api.default_scene_family = "private-home"
+    co.devices = {
+        "private-strip": {
+            "fid": "private-home",
+            "_family_ids": ["private-home"],
+            "series": "S1-30",
+            "type": 1,
+            "scenes": [{"name": "private-pattern"}],
+        }
+    }
+
+    with caplog.at_level("DEBUG", logger=client.__name__):
+        asyncio.run(co._load_device_scenes())
+
+    assert (
+        "discovered_home=True reported_home=True app_default_home=True" in caplog.text
+    )
+    for scope in ("device", "device_v2"):
+        assert (
+            f"scope={scope} first_page=True returned=0 accepted=0 device=1 family=1"
+            in caplog.text
+        )
+    assert "device=1 embedded=1 direct=0 merged=1" in caplog.text
+    assert "family=1 groups=0 lights=1" in caplog.text
+    assert "private-" not in caplog.text
+
+
 @pytest.mark.parametrize("series", ["S1-5", "S1-30", "S1-PRO-5", "S2-5", "TB1", None])
 def test_light_empty_first_page_uses_unpaginated_apk_v2_list(
     series: str | None,

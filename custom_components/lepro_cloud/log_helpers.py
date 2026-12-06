@@ -242,6 +242,8 @@ def rest_operation(path: str) -> str:
         ("/family/list/", "family_discovery"),
         ("/v3/device/list/", "device_discovery"),
         ("/v3/scene/list/", "scene_list"),
+        ("/v2/scene/list/", "scene_list_v2"),
+        ("/v3/group/list/", "scene_group_discovery"),
     ):
         if path.startswith(prefix):
             return label
