@@ -666,6 +666,42 @@ def test_individual_favorites_include_home_selected_by_apk() -> None:
     assert "/fid/app-default/did/strip/cid/0/" in paths[5]
 
 
+@pytest.mark.parametrize(
+    "home_fields",
+    [
+        {},
+        {"_family_ids": [None, ""]},
+        {"_family_ids": [], "fid": "home"},
+    ],
+)
+def test_s1_scene_lookup_recovers_sparse_device_metadata(home_fields) -> None:
+    client = _load_client_module()
+    favourite = {
+        "id": 1,
+        "cid": 7,
+        "name": "Direct favourite",
+        "striplight": {"dp": "d50", "res": "app-pattern"},
+    }
+    session = RecordingSession(
+        [
+            FakeResponse({"code": 0, "data": {"list": [favourite]}}),
+            FakeResponse({"code": 0, "data": {"list": []}}),
+        ]
+    )
+    coordinator = client.LeproCoordinator.__new__(client.LeproCoordinator)
+    coordinator.api = _api(client, session)
+    coordinator.api.default_scene_family = "home"
+    device = {"series": "S1-30", "type": 1, **home_fields}
+    coordinator.devices = {"strip": device}
+
+    asyncio.run(coordinator._load_device_scenes())
+
+    assert device["scenes"] == [{**favourite, "_family_id": "home"}]
+    assert len(session.requests) == 2
+    for request, cursor in zip(session.requests, (0, 7), strict=True):
+        assert f"/fid/home/did/strip/cid/{cursor}/limit/6/" in request["url"]
+
+
 def test_scene_budget_preserves_first_page_on_initial_s1_load(monkeypatch):
     module = _load_client_module()
     monkeypatch.setattr(module, "SCENE_PAGE_BUDGET", 0.01)

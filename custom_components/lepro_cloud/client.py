@@ -980,7 +980,10 @@ class LeproCoordinator:
         """Load app scenes without making device discovery unavailable."""
         device_items = list(self.devices.items())
         results = await asyncio.gather(
-            *(self._async_device_scenes(device) for _, device in device_items),
+            *(
+                self._async_device_scenes({**device, "did": did})
+                for did, device in device_items
+            ),
             return_exceptions=True,
         )
         for (did, device), result in zip(device_items, results, strict=True):
@@ -1027,8 +1030,11 @@ class LeproCoordinator:
         for did, device in self.devices.items():
             if not is_light(device):
                 continue
-            for fid in device.get("_family_ids") or []:
-                by_family.setdefault(fid, {})[did] = device
+            families = device.get("_family_ids")
+            if isinstance(families, list):
+                for fid in families:
+                    if isinstance(fid, str) and fid.strip():
+                        by_family.setdefault(fid, {})[did] = device
 
         for fid, devices in by_family.items():
             try:
@@ -1096,27 +1102,29 @@ class LeproCoordinator:
         self, device: Mapping[str, Any]
     ) -> list[dict[str, Any]]:
         """Load scenes in every discovered family context, like app selection."""
-        families = device.get("_family_ids")
-        if not isinstance(families, list) or not families:
+        discovered = device.get("_family_ids")
+        families = (
+            [fid for fid in discovered if isinstance(fid, str) and fid.strip()]
+            if isinstance(discovered, list)
+            else []
+        )
+        reported = device.get("fid")
+        if not families and isinstance(reported, (str, int)) and str(reported).strip():
+            families.append(str(reported))
+        default_family = getattr(
+            getattr(self, "api", None), "default_scene_family", None
+        )
+        # The app uses the selected home even when the device record omits it.
+        if isinstance(default_family, str) and default_family.strip():
+            families.append(default_family)
+        contexts = list(dict.fromkeys(families))
+        if not contexts:
             return await self._collect_scene_pages(device)
         cache = getattr(self, "_family_scene_cache", {})
         self._family_scene_cache = cache
         scenes: list[dict[str, Any]] = []
         had_result = False
         failure: LeproApiError | None = None
-        default_family = getattr(
-            getattr(self, "api", None), "default_scene_family", None
-        )
-        # The APK requests scenes in its selected home. Seeing records in a
-        # different home does not mean they contain the selected home's favorites.
-        app_family = (
-            default_family
-            if isinstance(default_family, str)
-            and default_family
-            and default_family not in families
-            else None
-        )
-        contexts = [*families, app_family] if app_family else families
         for family_index, fid in enumerate(contexts, 1):
             key = (str(device.get("did")), str(fid))
             scoped = {**device, "_family_ids": [str(fid)]}
