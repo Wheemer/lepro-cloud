@@ -1516,6 +1516,9 @@ class LeproCoordinator:
         )
         for did in missing:
             self._query_device(did)
+            device = self.devices[did]
+            if is_light(device) and product_series(device).startswith("S1-"):
+                self._probe_online(did)
         if attempt < 2:
             self._initial_state_timer = self.hass.loop.call_later(
                 REQUEST_TIMEOUT, self._retry_missing_state, client, attempt + 1
@@ -1627,7 +1630,7 @@ class LeproCoordinator:
                     clean,
                     get_response=parts[-1] == "getr"
                     and did.isdigit()
-                    and clean.keys() != {"d6"},
+                    and clean.keys() not in ({"d6"}, {"d53"}),
                 )
                 if filtered:
                     self.hass.loop.call_soon_threadsafe(
@@ -1738,14 +1741,19 @@ class LeproCoordinator:
             datapoints = self._state_query_datapoints(self.devices[did])
             # The APK's ordinary bulb status request omits d6. Query scene
             # data separately so strict firmware can still return basic state.
-            standard = tuple(dp for dp in datapoints if dp != "d6")
+            optional = {"d6"}
+            # The APK connection pool leaves length out of the S1 startup
+            # request. Ask for it separately so a strict strip can reply.
+            if product_series(self.devices[did]).startswith("S1-"):
+                optional.add("d53")
+            standard = tuple(dp for dp in datapoints if dp not in optional)
             result = client.publish(
                 topic_get(did), json.dumps(make_get_payload(standard)), qos=0
             )
-            if "d6" in datapoints and (
-                result is None or result.rc == mqtt.MQTT_ERR_SUCCESS
-            ):
-                self._publish_optional_scene_query(client, did)
+            if result is None or result.rc == mqtt.MQTT_ERR_SUCCESS:
+                for datapoint in datapoints:
+                    if datapoint in optional:
+                        self._publish_optional_state_query(client, did, datapoint)
         except Exception as err:  # noqa: BLE001 - never expose broker/library exception text
             log_failure(
                 _LOGGER,
@@ -1765,23 +1773,25 @@ class LeproCoordinator:
         _LOGGER.debug(
             "Lepro state query queued: device=%s datapoints=%s",
             device_index(self.devices, did),
-            state_fields(datapoints),
+            state_fields(standard),
         )
         return True
 
-    def _publish_optional_scene_query(self, client: mqtt.Client, did: str) -> None:
+    def _publish_optional_state_query(
+        self, client: mqtt.Client, did: str, datapoint: str
+    ) -> None:
         try:
             result = client.publish(
-                topic_get(did), json.dumps(make_get_payload(("d6",))), qos=0
+                topic_get(did), json.dumps(make_get_payload((datapoint,))), qos=0
             )
         except Exception as err:  # noqa: BLE001 - sanitize transport exception text
             log_failure(
-                _LOGGER, logging.DEBUG, "Lepro optional scene query failed", err
+                _LOGGER, logging.DEBUG, "Lepro optional state query failed", err
             )
             return
         if result is not None and result.rc != mqtt.MQTT_ERR_SUCCESS:
             _LOGGER.debug(
-                "Lepro optional scene query rejected: code=%s", safe_code(result.rc)
+                "Lepro optional state query rejected: code=%s", safe_code(result.rc)
             )
 
     def _query_device(self, did: str) -> None:
