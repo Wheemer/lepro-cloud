@@ -10,6 +10,8 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 def _install_client_import_stubs() -> None:
     homeassistant = types.ModuleType("homeassistant")
@@ -128,11 +130,12 @@ def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection() -> Non
     coordinator.tmp.cleanup()
 
 
-def test_mqtt_connect_uses_the_app_qos_zero_startup_request() -> None:
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     client_module = _load_client_module()
     mqtt_client = RecordingMqttClient()
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
-    coordinator.devices = {"light-1": {"did": "light-1", "series": "S1-10"}}
+    coordinator.devices = {"123": {"did": "123", "series": series, "type": 1}}
     coordinator.connected = False
     coordinator._stopping = False
     coordinator.states = {}
@@ -150,18 +153,41 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request() -> None:
 
     assert coordinator.connected is True
     assert mqtt_client.subscriptions == [
-        ("le/light-1/prp/rpt", 0),
-        ("le/light-1/prp/getr", 0),
-        ("le/light-1/prp/setr", 0),
-        ("le/light-1/prp/dsr/app/getr", 0),
+        ("le/123/prp/rpt", 0),
+        ("le/123/prp/getr", 0),
+        ("le/123/prp/setr", 0),
+        ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == 1
+    assert len(mqtt_client.publishes) == 2
     topic, payload, qos = mqtt_client.publishes[0]
-    assert topic == "le/light-1/prp/get"
+    assert topic == "le/123/prp/get"
     assert qos == 0
     request = json.loads(payload)
     assert isinstance(request["id"], int)
-    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
+    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
+    assert json.loads(mqtt_client.publishes[1][1])["d"] == ["d53"]
+
+    coordinator._on_message(
+        mqtt_client,
+        None,
+        types.SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d53":30}}'),
+    )
+    assert not coordinator.device_available("123")
+    coordinator._state_query_retries = 0
+    coordinator._retry_missing_state(mqtt_client, 1)
+    assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
+
+    # Model strict firmware that replies only to the APK's startup request.
+    assert not coordinator.device_available("123")
+    coordinator._on_message(
+        mqtt_client,
+        None,
+        types.SimpleNamespace(
+            topic="le/123/prp/getr", payload=b'{"d":{"d1":0,"d52":600}}'
+        ),
+    )
+    assert coordinator.device_available("123")
+    assert coordinator.states["123"]["d1"] == 0
 
 
 def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> None:
@@ -264,6 +290,7 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
     co._pending_commands = {1: ("123", 0)}
     co._expire_command(1)
     assert [topic for topic, _, _ in co.client.publishes] == [
+        "le/123/prp/get",
         "le/123/prp/get",
         "le/123/prp/dsr/app/get",
     ]
