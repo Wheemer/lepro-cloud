@@ -455,13 +455,15 @@ class LeproPatternDesigner extends HTMLElement {
   // ---- actions --------------------------------------------------------------
 
   _play() {
+    const entityId = this._entityId;
+    const brightness = this._brightness;
     return this._run(async () => {
       const pattern = await this._build();
       await this._hass.callService(
         "lepro_cloud",
         "play_pattern",
-        { pattern, brightness_pct: this._brightness },
-        { entity_id: this._entityId },
+        { pattern, brightness_pct: brightness },
+        { entity_id: entityId },
       );
     }, "Playing on the light");
   }
@@ -473,14 +475,16 @@ class LeproPatternDesigner extends HTMLElement {
       return;
     }
     this._name = name;
+    const entityId = this._entityId;
+    const brightness = this._brightness;
     const replacing = this._light.effects.some((effect) => effect.name === name);
     return this._run(async () => {
       const pattern = await this._build();
       await this._hass.callService(
         "lepro_cloud",
         "save_effect",
-        { name, pattern, brightness_pct: this._brightness },
-        { entity_id: this._entityId },
+        { name, pattern, brightness_pct: brightness },
+        { entity_id: entityId },
       );
       await this._refresh();
     }, `${replacing ? "Replaced" : "Saved"} "${name} (HA)"`);
