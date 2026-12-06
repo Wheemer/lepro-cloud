@@ -1022,13 +1022,26 @@ class LeproCoordinator:
                 continue
             for group in groups:
                 gid = group.get("gid")
-                members = group.get("devicesInfo")
-                if not gid or not isinstance(members, list):
+                if not gid:
                     continue
+                # The APK's group editor identifies members by the device
+                # IDs in GroupEntity.devices. Details may be absent.
+                member_ids = group.get("devices")
+                if not isinstance(member_ids, list) or not member_ids:
+                    details = group.get("devicesInfo")
+                    member_ids = (
+                        [
+                            member.get("did")
+                            for member in details
+                            if isinstance(member, dict)
+                        ]
+                        if isinstance(details, list)
+                        else []
+                    )
                 eligible = {
-                    str(member.get("did"))
-                    for member in members
-                    if isinstance(member, dict) and str(member.get("did")) in devices
+                    str(member)
+                    for member in member_ids
+                    if isinstance(member, (str, int)) and str(member) in devices
                 }
                 if not eligible:
                     continue
