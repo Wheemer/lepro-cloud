@@ -100,6 +100,41 @@ def saved_brightness(scene: dict[str, Any], family: str | None) -> int:
     return 1000
 
 
+def favourite_entries(
+    device: dict[str, Any], family: str | None
+) -> dict[str, tuple[str, str, int]]:
+    """Return the device's saved favourites as name -> (datapoint, payload, level).
+
+    Unnamed favourites become "Scene <cid>", and repeated names get " 2", " 3"
+    and so on, in the order the cloud lists them.
+    """
+    entries: dict[str, tuple[str, str, int]] = {}
+    scenes = device.get("scenes")
+    if not isinstance(scenes, list):
+        return entries
+    for index, scene in enumerate(scenes, start=1):
+        if not isinstance(scene, dict):
+            continue
+        selected = selected_effect(scene, family)
+        if selected is None:
+            continue
+        datapoint, value = selected
+        label = scene.get("scene")
+        if not isinstance(label, str) or "=" in label:
+            label = None
+        name = scene.get("name") or scene.get("groupName") or label
+        if not isinstance(name, str) or not name.strip():
+            name = f"Scene {scene.get('cid', index)}"
+        base_name = name.strip()
+        name = base_name
+        suffix = 2
+        while name in entries:
+            name = f"{base_name} {suffix}"
+            suffix += 1
+        entries[name] = (datapoint, value, saved_brightness(scene, family))
+    return entries
+
+
 def merge_scenes(*sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Prefer the APK scene primary key over the pagination cursor."""
     merged: dict[str, dict[str, Any]] = {}

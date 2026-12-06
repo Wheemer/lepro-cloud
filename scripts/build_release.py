@@ -62,6 +62,7 @@ def verify(path: Path) -> None:
             "log_helpers.py",
             "scenes.py",
             "services.yaml",
+            "frontend/pattern-designer.js",
         }
         if not required <= names:
             raise ValueError("Release ZIP is missing required files")
@@ -93,7 +94,7 @@ def build(path: Path) -> None:
             if not source.is_file() or "__pycache__" in source.parts:
                 continue
             relative = source.relative_to(COMPONENT)
-            if source.suffix not in {".py", ".json", ".png", ".pem", ".yaml"}:
+            if source.suffix not in {".py", ".json", ".png", ".pem", ".yaml", ".js"}:
                 continue
             if (
                 source.suffix == ".pem"

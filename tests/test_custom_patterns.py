@@ -115,6 +115,89 @@ def test_unsafe_patterns_are_rejected(value: Any) -> None:
         patterns.parse_pattern(value)
 
 
+def test_describe_pattern_gives_the_designer_runs_that_rebuild_the_pattern() -> None:
+    patterns = _load_module("patterns")
+    design = patterns.describe_pattern(E1_60_SAMPLES["red_off_blue"])
+    assert design == {
+        "kind": "rgb",
+        "runs": [
+            {"colour": "FF0000", "length": 10},
+            {"colour": "000000", "length": 40},
+            {"colour": "2800FF", "length": 10},
+        ],
+        "motion": "steady",
+        "speed": patterns.DEFAULT_SPEED,
+    }
+    for name, sample in E1_60_SAMPLES.items():
+        design = patterns.describe_pattern(sample)
+        rebuilt = patterns.build_pattern(
+            [(run["colour"], run["length"]) for run in design["runs"]],
+            kind=design["kind"],
+            motion=design["motion"],
+            speed=design["speed"],
+        )
+        assert patterns.parse_pattern(rebuilt).colours == tuple(
+            run["colour"] for run in design["runs"]
+        ), name
+        assert patterns.describe_pattern(rebuilt) == design, name
+
+
+def test_describe_pattern_declines_what_the_designer_cannot_edit() -> None:
+    patterns = _load_module("patterns")
+    ee1 = patterns.build_ee1_pattern([("FF0000", 15)], [("00FF00", 15)])
+    for value in (ee1, "N01:nonsense;", None, 42):
+        assert patterns.describe_pattern(value) is None
+
+
+def test_runs_from_text_reads_what_an_ai_writes() -> None:
+    patterns = _load_module("patterns")
+    assert patterns.runs_from_text("FF0000x5, #ffd700 X 3,00ff00×2 and 000000*0") == [
+        ("FF0000", 5),
+        ("FFD700", 3),
+        ("00FF00", 2),
+    ]
+    for value in ("red, gold, green", "", None, 12):
+        with pytest.raises(patterns.PatternError):
+            patterns.runs_from_text(value)
+
+
+def test_fit_runs_stretches_or_shrinks_to_the_strip() -> None:
+    patterns = _load_module("patterns")
+    exact = [("FF0000", 30), ("00FF00", 30)]
+    assert patterns.fit_runs(exact, 60) == exact
+    assert patterns.fit_runs([("FF0000", 5), ("00FF00", 5)], 60) == [
+        ("FF0000", 30),
+        ("00FF00", 30),
+    ]
+    shrunk = patterns.fit_runs([("FF0000", 100), ("00FF00", 1), ("0000FF", 99)], 10)
+    assert sum(n for _, n in shrunk) == 10
+    assert all(n >= 1 for _, n in shrunk)
+    assert [c for c, _ in shrunk] == ["FF0000", "00FF00", "0000FF"]
+    # More runs than LEDs: the strip shows the first ones, one LED each.
+    many = [(f"{i:06X}", 1) for i in range(70)]
+    assert patterns.fit_runs(many, 60) == many[:60]
+    for led_count in (1, 7, 15, 59, 61, 300):
+        fitted = patterns.fit_runs(
+            [("FF0000", 3), ("FFFFFF", 7), ("00FF00", 11)], led_count
+        )
+        assert sum(n for _, n in fitted) == led_count
+    with pytest.raises(patterns.PatternError):
+        patterns.fit_runs(exact, 0)
+
+
+def test_speed_from_level_spans_the_designer_range() -> None:
+    patterns = _load_module("patterns")
+    assert patterns.speed_from_level(1) == patterns.MAX_SPEED
+    assert patterns.speed_from_level(10) == patterns.MIN_SPEED
+    levels = [patterns.speed_from_level(level) for level in range(1, 11)]
+    assert levels == sorted(levels, reverse=True)
+    assert patterns.speed_from_level("7") == patterns.speed_from_level(7)
+    assert patterns.speed_from_level(0) == patterns.MAX_SPEED
+    assert patterns.speed_from_level(99) == patterns.MIN_SPEED
+    for bad in (None, "fast", float("nan")):
+        assert patterns.speed_from_level(bad) == patterns.DEFAULT_SPEED
+
+
 def test_build_pattern_rejects_bad_input() -> None:
     patterns = _load_module("patterns")
     for kwargs in (

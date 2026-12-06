@@ -15,6 +15,7 @@ cannot produce.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -173,6 +174,27 @@ def tb1_motion_payloads(value: object) -> dict[str, str]:
     }
 
 
+def describe_pattern(value: object) -> dict[str, Any] | None:
+    """Return a single-section pattern as editable runs, or None if it is not one.
+
+    The pattern designer edits this form; EE1 two-section patterns are not
+    single-section and return None.
+    """
+    try:
+        pattern = parse_pattern(value)
+    except PatternError:
+        return None
+    return {
+        "kind": pattern.kind,
+        "runs": [
+            {"colour": colour, "length": length}
+            for colour, length in zip(pattern.colours, pattern.lengths, strict=True)
+        ],
+        "motion": pattern.motion,
+        "speed": pattern.speed if pattern.speed is not None else DEFAULT_SPEED,
+    }
+
+
 def validate_pattern(
     value: object, led_count: int | None, *, ee1: bool = False
 ) -> Pattern | None:
@@ -303,3 +325,60 @@ def build_ee1_pattern(
     pattern = f"#V:02{left:02X}{right:02X}00000000{total:02X}{right:02X}00000000;#I00:{first}#I01:{second}"
     ee1_pattern_length(pattern)
     return pattern
+
+
+# ---- helpers for AI-generated designs ---------------------------------------
+
+_AI_RUN_RE = re.compile(r"#?([0-9A-Fa-f]{6})\s*[xX×*]\s*(\d{1,5})")
+
+
+def runs_from_text(text: object) -> list[tuple[str, int]]:
+    """Read runs written as ``FF0000x5, 00FF00x5`` (strip order).
+
+    Language models are asked for this compact form because it survives every
+    provider's structured output; anything that is not a run is ignored.
+    """
+    if not isinstance(text, str):
+        raise PatternError("The design has no colour runs")
+    runs = [
+        (colour.upper(), int(length))
+        for colour, length in _AI_RUN_RE.findall(text)
+        if int(length) > 0
+    ]
+    if not runs:
+        raise PatternError("The design has no colour runs")
+    return runs
+
+
+def fit_runs(runs: Sequence[tuple[str, int]], led_count: int) -> list[tuple[str, int]]:
+    """Scale run lengths so they cover exactly ``led_count`` LEDs.
+
+    Models often miscount, so lengths keep their proportions; every run keeps
+    at least one LED, and runs beyond the strip's length are dropped.
+    """
+    if led_count < 1:
+        raise PatternError("The light has no LEDs to fill")
+    runs = list(runs)[:led_count]
+    total = sum(length for _, length in runs)
+    if total == led_count:
+        return runs
+    lengths = [max(1, round(length * led_count / total)) for _, length in runs]
+    # Settle rounding on the longest runs, never taking one below one LED.
+    while (difference := led_count - sum(lengths)) != 0:
+        step = 1 if difference > 0 else -1
+        candidates = [i for i, n in enumerate(lengths) if step > 0 or n > 1]
+        index = max(candidates, key=lambda i: lengths[i])
+        lengths[index] += step
+    return [(colour, length) for (colour, _), length in zip(runs, lengths, strict=True)]
+
+
+def speed_from_level(level: object) -> int:
+    """Map a 1 (slowest) to 10 (fastest) level onto the app's speed delay."""
+    try:
+        value = float(level)
+    except (TypeError, ValueError):
+        return DEFAULT_SPEED
+    if math.isnan(value):
+        return DEFAULT_SPEED
+    value = min(10.0, max(1.0, value))
+    return round(MAX_SPEED * (MIN_SPEED / MAX_SPEED) ** ((value - 1) / 9))

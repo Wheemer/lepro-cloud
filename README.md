@@ -190,6 +190,22 @@ data:
 
 Remove it with `lepro_cloud.delete_effect` and the same `name`, with or without `(HA)`. Or, from the light's device page, pick it in **Saved effect** and press **Delete saved effect**; both are under Configuration. The light's `custom_effects` attribute lists every pattern saved in Home Assistant. Saved patterns are stored in Home Assistant, not in your Lepro account, so they don't appear in the Lepro app. A pattern that doesn't match the light is refused and nothing is sent.
 
+#### Pattern designer
+
+When an E1 or EE1 eaves light is set up, administrators get a **Lepro patterns** page in the sidebar for designing patterns without writing them by hand:
+
+- The strip is drawn as it runs, like the Lepro app: rows of ten (15 on EE1) that snake back and forth, joined by a loop of wire, each labelled with its first LED.
+- Paint the LEDs with **Draw**, **Fill** (a paint bucket for a block of one colour) and **Erase**, using colours from the palette, the colour picker or a hex code (for example `#FFA000`), and step back with **Undo** (or Ctrl+Z).
+- Pick a named white (Warm, Soft, Natural, Daylight or Cool). In colour mode these are mixed from RGB, so they can sit next to colours; in white mode they use the light's own white temperature.
+- Clear, reverse and shift the strip, or repeat its first few LEDs to the end.
+- Choose a motion, speed and brightness, with the sliders or by typing a value (speed 0 slowest to 100 fastest, brightness 1 to 100%). **Simulate** animates the design on the page as a guide (the light's exact timing may differ); **Play on light** sends it to the light.
+- **Save as effect** to add it to the Effect selector, and edit, play or delete saved effects.
+- Play a Lepro app favourite, or edit a copy of it and save that as an effect. Favourites themselves can't be changed from Home Assistant.
+- Copy the pattern text for an automation, or paste one in to edit it.
+- **Describe a design** in words (for example "Christmas: red, gold, white and green, chasing slowly") and **Generate** puts a design on the strip to tweak, simulate and save. This needs an AI Task integration in Home Assistant, such as OpenAI, Google Gemini, Anthropic or Ollama; if the AI miscounts the LEDs, the design is stretched to fit and the page says so.
+
+White patterns are available on E1 lights. The designer edits single-section patterns; EE1 two-section patterns can be played and deleted there but not edited.
+
 ### Connectivity and device settings
 
 Each supported device has a **Cloud connection** diagnostic entity. It shows the device's reported connection to Lepro; if Home Assistant loses its own cloud connection, the entity becomes unavailable. Before a device has supplied its online state, it can show unknown.

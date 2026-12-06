@@ -72,7 +72,7 @@ from .protocol import (
     state_is_on,
     white_payload,
 )
-from .scenes import effect_family, saved_brightness, selected_effect
+from .scenes import effect_family, favourite_entries
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -396,30 +396,7 @@ class LeproCloudLight(LightEntity):
     def _cloud_scene_entries(self) -> dict[str, tuple[str, str, int]]:
         """Keep each named payload with its own saved brightness."""
         effect_type = effect_family(self.device, self.coordinator.effect_types)
-        effects: dict[str, tuple[str, str, int]] = {}
-        scenes = self.device.get("scenes")
-        if not isinstance(scenes, list):
-            scenes = []
-        for index, scene in enumerate(scenes, start=1):
-            if not isinstance(scene, dict):
-                continue
-            selected = selected_effect(scene, effect_type)
-            if selected is None:
-                continue
-            datapoint, value = selected
-            label = scene.get("scene")
-            if not isinstance(label, str) or "=" in label:
-                label = None
-            name = scene.get("name") or scene.get("groupName") or label
-            if not isinstance(name, str) or not name.strip():
-                name = f"Scene {scene.get('cid', index)}"
-            base_name = name.strip()
-            name = base_name
-            suffix = 2
-            while name in effects:
-                name = f"{base_name} {suffix}"
-                suffix += 1
-            effects[name] = (datapoint, value, saved_brightness(scene, effect_type))
+        effects = favourite_entries(self.device, effect_type)
         if effect_type == "smartbulb":
             for name, value in BULB_PRESETS.items():
                 effects.setdefault(name, ("d6", value, 1000))
