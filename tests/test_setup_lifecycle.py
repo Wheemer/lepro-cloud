@@ -94,6 +94,14 @@ def _load_integration_module() -> Any:
 
     custom_effects.CustomEffects = CustomEffects
 
+    designer = types.ModuleType("custom_components.lepro_cloud.designer")
+    designer.panel_updates = 0
+
+    async def async_update_panel(_hass: Any) -> None:
+        designer.panel_updates += 1
+
+    designer.async_update_panel = async_update_panel
+
     helpers = types.ModuleType("homeassistant.helpers")
     helpers.__path__ = []
     config_validation = types.ModuleType("homeassistant.helpers.config_validation")
@@ -115,6 +123,7 @@ def _load_integration_module() -> Any:
     sys.modules["custom_components.lepro_cloud.client"] = client
     sys.modules["custom_components.lepro_cloud.const"] = integration_const
     sys.modules["custom_components.lepro_cloud.custom_effects"] = custom_effects
+    sys.modules["custom_components.lepro_cloud.designer"] = designer
 
     spec = spec_from_file_location(
         "custom_components.lepro_cloud", PACKAGE_PATH / "__init__.py"

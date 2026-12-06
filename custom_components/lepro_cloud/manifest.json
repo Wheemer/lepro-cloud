@@ -1,7 +1,7 @@
 {
   "domain": "lepro_cloud",
   "name": "Lepro Cloud",
-  "after_dependencies": [],
+  "after_dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
   "codeowners": [],
   "config_flow": true,
   "documentation": "https://github.com/Wheemer/lepro-cloud",

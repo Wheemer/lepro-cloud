@@ -28,9 +28,11 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass: HomeAssistant, _config: ConfigType) -> bool:
     """Register the integration's entity actions."""
+    from .designer import async_setup_designer
     from .services import async_setup_services
 
     async_setup_services(hass)
+    async_setup_designer(hass)
     return True
 
 
@@ -86,6 +88,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             EVENT_HOMEASSISTANT_STOP, async_stop_on_hass_shutdown
         )
     )
+    await _async_update_designer_panel(hass)
     _LOGGER.debug(
         "Lepro setup completed: devices=%s", len(getattr(coordinator, "devices", {}))
     )
@@ -105,12 +108,23 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             cache_authenticated_api(
                 hass, entry.unique_id, coordinator.api, replace=False
             )
+        await _async_update_designer_panel(hass)
     _LOGGER.debug(
         "Lepro unload completed: platforms_unloaded=%s transport_stopped=%s",
         unloaded,
         unloaded,
     )
     return unloaded
+
+
+async def _async_update_designer_panel(hass: HomeAssistant) -> None:
+    """Keep the designer panel in step; it must never stop the lights loading."""
+    from .designer import async_update_panel
+
+    try:
+        await async_update_panel(hass)
+    except Exception as err:  # noqa: BLE001 - the panel is optional
+        log_failure(_LOGGER, logging.WARNING, "Lepro pattern designer unavailable", err)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

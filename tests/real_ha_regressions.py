@@ -1351,6 +1351,396 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(entry.runtime_data.client.messages), sent)
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
+    async def test_pattern_designer_panel_and_commands_follow_the_eaves_lights(self):
+        from homeassistant.components import frontend, panel_custom
+
+        from custom_components.lepro_cloud import designer
+
+        hass = await self._prepare_platforms()
+        kwargs = {
+            "domain": "lepro_cloud", "title": "Pattern designer",
+            "data": self.entry.data, "options": {}, "source": "user",
+            "unique_id": self.entry.unique_id, "version": 1, "minor_version": 1,
+            "discovery_keys": MappingProxyType({}), "subentries_data": [],
+        }
+        entry = ConfigEntry(**{
+            key: value for key, value in kwargs.items()
+            if key in inspect.signature(ConfigEntry).parameters
+        })
+        red_green = "N01:P10002FF000000FF00F21000200140014U3V3002640600E1;"
+        ocean = "N01:P100020000FF00FFFFF21000200140014U3V3001640200E1;"
+
+        async def start(co):
+            co.devices = {
+                "e1": {
+                    "type": 1, "did": "e1", "series": "E1-30", "name": "Eaves",
+                    "_color_picker": "diyEaves",
+                    "scenes": [
+                        {"name": "Ocean", "striplight": {"dp": "d50", "res": ocean}},
+                    ],
+                },
+                "ee1": {
+                    "type": 1, "did": "ee1", "series": "EE1-60", "name": "Front",
+                    "_color_picker": "diyEaves",
+                },
+                "lamp": {"type": 1, "did": "lamp", "series": "TB1", "name": "Lamp"},
+            }
+            co.client = Broker()
+            co.connected = True
+            co._fresh = {"e1", "ee1", "lamp"}
+            co.states = {
+                "e1": {"online": 1, "d1": 1, "d2": 2, "d52": 1000, "d53": 40},
+                "ee1": {"online": 1, "d1": 1, "d2": 2, "d52": 1000, "d53": 60},
+                "lamp": {"online": 1, "d1": 1},
+            }
+
+        class Connection:
+            def __init__(self):
+                self.user = SimpleNamespace(is_admin=True)
+                self.results, self.errors = [], []
+
+            def send_result(self, msg_id, result=None):
+                self.results.append(result)
+
+            def send_error(self, msg_id, code, message):
+                self.errors.append((code, message))
+
+        hass.config.components.add("frontend")
+        hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
+        with (
+            patch.object(client.LeproCoordinator, "async_start", start),
+            patch.object(panel_custom, "async_register_panel", AsyncMock()) as register,
+            patch.object(frontend, "async_remove_panel") as remove,
+        ):
+            await hass.config_entries.async_add(entry)
+            await hass.async_block_till_done()
+            register.assert_awaited_once()
+            self.assertEqual(register.await_args.kwargs["frontend_url_path"], "lepro-patterns")
+            self.assertTrue(register.await_args.kwargs["require_admin"])
+            module = Path(designer.FRONTEND_DIR / designer.MODULE_FILE)
+            self.assertTrue(module.is_file())
+            hass.http.async_register_static_paths.assert_awaited_once()
+
+            light_id = next(
+                item.entity_id
+                for item in entity_registry.async_entries_for_config_entry(
+                    entity_registry.async_get(hass), entry.entry_id
+                )
+                if item.domain == "light" and item.unique_id == "lepro_cloud_e1"
+            )
+            connection = Connection()
+            designer.ws_build(hass, connection, {
+                "id": 1, "type": "lepro_cloud/designer/build", "kind": "rgb",
+                "runs": [{"colour": "FF0000", "length": 20}, {"colour": "00FF00", "length": 20}],
+                "motion": "rightward", "speed": 0x600,
+            })
+            self.assertEqual(connection.results[-1], {"pattern": red_green})
+            await hass.services.async_call(
+                "lepro_cloud", "save_effect",
+                {"entity_id": light_id, "name": "Duo", "pattern": red_green, "brightness_pct": 60},
+                blocking=True,
+            )
+            designer.ws_lights(hass, connection, {"id": 2, "type": "lepro_cloud/designer/lights"})
+            listing = connection.results[-1]
+            # Only the eaves lights, not the TB1 lamp.
+            by_id = {light["entity_id"]: light for light in listing["lights"]}
+            self.assertEqual(len(by_id), 2)
+            light_info = by_id.pop(light_id)
+            (ee1_info,) = by_id.values()
+            self.assertEqual(
+                (ee1_info["model"], ee1_info["led_count"], ee1_info["section"], ee1_info["kinds"]),
+                ("EE1-60", 60, 15, ["rgb"]),
+            )
+            self.assertEqual(light_info["led_count"], 40)
+            self.assertEqual(light_info["kinds"], ["rgb", "white"])
+            self.assertIsNone(light_info["section"])
+            self.assertEqual(light_info["model"], "E1-30")
+            (favourite,) = light_info["favourites"]
+            self.assertEqual((favourite["name"], favourite["pattern"]), ("Ocean", ocean))
+            self.assertEqual(
+                (favourite["design"]["motion"], favourite["design"]["speed"]),
+                ("leftward", 0x200),
+            )
+            # The panel's Play on a favourite selects it from the Effect list.
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": light_id, "effect": "Ocean"}, blocking=True
+            )
+            self.assertEqual(entry.runtime_data.client.messages[-1][1]["d"]["d50"], ocean)
+            self.assertEqual(light_info["effects"][0]["name"], "Duo")
+            self.assertEqual(light_info["effects"][0]["brightness_pct"], 60)
+            self.assertEqual(
+                light_info["effects"][0]["design"]["runs"],
+                [{"colour": "FF0000", "length": 20}, {"colour": "00FF00", "length": 20}],
+            )
+            designer.ws_describe(hass, connection, {
+                "id": 3, "type": "lepro_cloud/designer/describe", "pattern": "nonsense",
+            })
+            self.assertEqual(connection.errors[-1][0], "invalid_format")
+            designer.ws_build(hass, connection, {
+                "id": 4, "type": "lepro_cloud/designer/build", "kind": "rgb",
+                "runs": [{"colour": "red", "length": 40}], "motion": "steady", "speed": 0x7E,
+            })
+            self.assertIn("6 hex digits", connection.errors[-1][1])
+
+            # Describe a design: no AI Task entity means no AI list and an error.
+            self.assertEqual(listing["ai_tasks"], [])
+            generate = {
+                "id": 6, "type": "lepro_cloud/designer/generate",
+                "entity_id": light_id, "prompt": "Christmas, chasing slowly",
+            }
+            designer.ws_generate(hass, connection, generate)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            self.assertEqual(connection.errors[-1][0], "home_assistant_error")
+
+            from homeassistant.core import SupportsResponse
+
+            requests = []
+            replies = [
+                # Miscounted (30 of 40 LEDs) with an unknown motion and a text level.
+                {"runs": "FF0000x10, FFD700x5, FFFFFFx5, 00FF00x10", "motion": "twinkle",
+                 "speed": "3", "name": "  Christmas chase  "},
+                {"runs": "lots of red", "motion": "steady", "speed": 5, "name": "Bad"},
+            ]
+
+            async def generate_data(call):
+                requests.append(dict(call.data))
+                return {"conversation_id": "x", "data": replies.pop(0)}
+
+            hass.services.async_register(
+                "ai_task", "generate_data", generate_data,
+                supports_response=SupportsResponse.ONLY,
+            )
+            hass.states.async_set("ai_task.helper", "unknown", {"friendly_name": "Helper"})
+            designer.ws_lights(hass, connection, {"id": 7, "type": "lepro_cloud/designer/lights"})
+            self.assertEqual(
+                connection.results[-1]["ai_tasks"],
+                [{"entity_id": "ai_task.helper", "name": "Helper"}],
+            )
+            designer.ws_generate(hass, connection, {**generate, "ai_task": "ai_task.helper"})
+            await hass.async_block_till_done(wait_background_tasks=True)
+            (request,) = requests
+            self.assertEqual(request["entity_id"], "ai_task.helper")
+            self.assertIn("exactly 40 LEDs", request["instructions"])
+            self.assertIn("Christmas, chasing slowly", request["instructions"])
+            self.assertEqual(
+                set(request["structure"]), {"runs", "motion", "speed", "name"}
+            )
+            result = connection.results[-1]
+            self.assertEqual(result["name"], "Christmas chase")
+            self.assertEqual((result["adjusted"], result["covered"]), (True, 30))
+            design = result["design"]
+            self.assertEqual(design["kind"], "rgb")
+            self.assertEqual(design["motion"], "steady")
+            self.assertEqual(
+                [(run["colour"], run["length"]) for run in design["runs"]],
+                [("FF0000", 13), ("FFD700", 7), ("FFFFFF", 7), ("00FF00", 13)],
+            )
+            # The design builds and plays like a painted one.
+            designer.ws_build(hass, connection, {
+                "id": 8, "type": "lepro_cloud/designer/build", **design,
+            })
+            self.assertTrue(connection.results[-1]["pattern"].startswith("N01:P10004"))
+            errors = len(connection.errors)
+            designer.ws_generate(hass, connection, generate)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            self.assertEqual(len(connection.errors), errors + 1)
+            self.assertEqual(connection.errors[-1][0], "invalid_format")
+            # With none chosen and no Home Assistant default, the only AI is used.
+            self.assertEqual(requests[-1]["entity_id"], "ai_task.helper")
+            replies.append(replies_ok := {"runs": "FF0000x40", "motion": "steady", "speed": 1, "name": "Red"})
+            hass.data["ai_task_preferences"] = SimpleNamespace(gen_data_entity_id="ai_task.helper")
+            designer.ws_generate(hass, connection, generate)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            # A Home Assistant default is left for Home Assistant to apply.
+            self.assertNotIn("entity_id", requests[-1])
+            self.assertEqual(connection.results[-1]["name"], replies_ok["name"])
+            del hass.data["ai_task_preferences"]
+
+            # Non-admins are refused.
+            from homeassistant.exceptions import Unauthorized
+
+            with self.assertRaises(Unauthorized):
+                designer.ws_lights(
+                    hass,
+                    SimpleNamespace(user=SimpleNamespace(is_admin=False)),
+                    {"id": 5, "type": "lepro_cloud/designer/lights"},
+                )
+
+            self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
+            remove.assert_called_once_with(hass, "lepro-patterns")
+
+    async def test_pattern_designer_generate_refuses_what_it_cannot_use(self):
+        import voluptuous as vol
+        from homeassistant.components import frontend, panel_custom
+        from homeassistant.core import SupportsResponse
+        from homeassistant.exceptions import HomeAssistantError, Unauthorized
+
+        from custom_components.lepro_cloud import designer
+
+        hass = await self._prepare_platforms()
+        kwargs = {
+            "domain": "lepro_cloud", "title": "Pattern designer AI",
+            "data": self.entry.data, "options": {}, "source": "user",
+            "unique_id": self.entry.unique_id, "version": 1, "minor_version": 1,
+            "discovery_keys": MappingProxyType({}), "subentries_data": [],
+        }
+        entry = ConfigEntry(**{
+            key: value for key, value in kwargs.items()
+            if key in inspect.signature(ConfigEntry).parameters
+        })
+
+        async def start(co):
+            co.devices = {
+                "e1": {"type": 1, "did": "e1", "series": "E1-30", "name": "Eaves",
+                       "_color_picker": "diyEaves"},
+                "ee1": {"type": 1, "did": "ee1", "series": "EE1-60", "name": "Front",
+                        "_color_picker": "diyEaves"},
+                "new": {"type": 1, "did": "new", "series": "E1-30", "name": "New",
+                        "_color_picker": "diyEaves"},
+            }
+            co.client = Broker()
+            co.connected = True
+            co._fresh = {"e1", "ee1", "new"}
+            co.states = {
+                "e1": {"online": 1, "d1": 1, "d2": 2, "d52": 1000, "d53": 40},
+                "ee1": {"online": 1, "d1": 1, "d2": 2, "d52": 1000, "d53": 60},
+                # Not reported its LED count yet.
+                "new": {"online": 1, "d1": 1, "d2": 2, "d52": 1000},
+            }
+
+        class Connection:
+            def __init__(self):
+                self.user = SimpleNamespace(is_admin=True)
+                self.results, self.errors = [], []
+
+            def send_result(self, msg_id, result=None):
+                self.results.append(result)
+
+            def send_error(self, msg_id, code, message):
+                self.errors.append((code, message))
+
+        requests, replies = [], []
+
+        async def generate_data(call):
+            requests.append(dict(call.data))
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        hass.config.components.add("frontend")
+        hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
+        with (
+            patch.object(client.LeproCoordinator, "async_start", start),
+            patch.object(panel_custom, "async_register_panel", AsyncMock()),
+            patch.object(frontend, "async_remove_panel"),
+        ):
+            await hass.config_entries.async_add(entry)
+            await hass.async_block_till_done()
+            hass.services.async_register(
+                "ai_task", "generate_data", generate_data,
+                supports_response=SupportsResponse.ONLY,
+            )
+            ids = {
+                item.unique_id.removeprefix("lepro_cloud_"): item.entity_id
+                for item in entity_registry.async_entries_for_config_entry(
+                    entity_registry.async_get(hass), entry.entry_id
+                )
+                if item.domain == "light"
+            }
+            connection = Connection()
+
+            async def generate(entity_id, prompt="Christmas", **extra):
+                errors = len(connection.errors)
+                results = len(connection.results)
+                designer.ws_generate(hass, connection, {
+                    "id": 1, "type": "lepro_cloud/designer/generate",
+                    "entity_id": entity_id, "prompt": prompt, **extra,
+                })
+                await hass.async_block_till_done(wait_background_tasks=True)
+                if len(connection.errors) > errors:
+                    return connection.errors[-1]
+                self.assertEqual(len(connection.results), results + 1)
+                return connection.results[-1]
+
+            # Only AI Task entities that are available are offered or chosen.
+            hass.states.async_set("ai_task.gone", "unavailable", {"friendly_name": "Gone"})
+            hass.states.async_set("ai_task.live", "unknown", {"friendly_name": "Live"})
+            designer.ws_lights(hass, connection, {"id": 2, "type": "lepro_cloud/designer/lights"})
+            self.assertEqual(
+                connection.results[-1]["ai_tasks"],
+                [{"entity_id": "ai_task.live", "name": "Live"}],
+            )
+
+            # Lights the designer cannot fill are refused before asking the AI.
+            self.assertEqual((await generate("light.nothing_here"))[0], "not_found")
+            self.assertEqual((await generate(ids["new"]))[0], "not_found")
+            self.assertEqual(requests, [])
+
+            # The panel's request is checked: a prompt is needed, and not a novel.
+            schema = designer.ws_generate._ws_schema
+            base = {"id": 3, "type": "lepro_cloud/designer/generate", "entity_id": ids["e1"]}
+            for prompt in ("", "x" * 1001):
+                with self.assertRaises(vol.Invalid):
+                    schema({**base, "prompt": prompt})
+            self.assertEqual(schema({**base, "prompt": "x" * 1000})["prompt"], "x" * 1000)
+
+            # Non-admins are refused.
+            with self.assertRaises(Unauthorized):
+                designer.ws_generate(
+                    hass,
+                    SimpleNamespace(user=SimpleNamespace(is_admin=False)),
+                    {**base, "prompt": "Christmas"},
+                )
+
+            # The AI service's own failure reaches the panel word for word.
+            replies.append(HomeAssistantError(
+                "Anthropic API error: Your credit balance is too low"
+            ))
+            code, message = await generate(ids["e1"])
+            self.assertEqual(code, "home_assistant_error")
+            self.assertIn("credit balance is too low", message)
+            self.assertEqual(requests[-1]["entity_id"], "ai_task.live")
+
+            # Replies without a usable design are refused, not half-loaded.
+            for reply in (
+                {"conversation_id": "x"},
+                {"conversation_id": "x", "data": None},
+                {"conversation_id": "x", "data": "FF0000x40"},
+                {"conversation_id": "x", "data": ["FF0000x40"]},
+                {"conversation_id": "x", "data": {"motion": "steady"}},
+                {"conversation_id": "x", "data": {"runs": 40, "motion": "steady"}},
+            ):
+                replies.append(reply)
+                code, message = await generate(ids["e1"])
+                self.assertEqual(code, "invalid_format", (reply, message))
+            # No response at all is refused by Home Assistant itself; the
+            # panel still gets its message.
+            replies.append(None)
+            code, message = await generate(ids["e1"])
+            self.assertEqual(code, "home_assistant_error")
+            self.assertIn("expected a dictionary", message)
+
+            # The EE1-60 gets a colour design covering all 60 LEDs.
+            replies.append({"conversation_id": "x", "data": {
+                "runs": "FF0000x15, FFD700x15, FFFFFFx15, 00FF00x15",
+                "motion": "rightward", "speed": 2, "name": "Front chase",
+            }})
+            result = await generate(ids["ee1"], "Christmas chase")
+            self.assertIn("exactly 60 LEDs", requests[-1]["instructions"])
+            self.assertEqual(result["adjusted"], False)
+            design = result["design"]
+            self.assertEqual(design["kind"], "rgb")
+            self.assertEqual(sum(run["length"] for run in design["runs"]), 60)
+            self.assertEqual(design["motion"], "rightward")
+            designer.ws_build(hass, connection, {
+                "id": 4, "type": "lepro_cloud/designer/build", **design,
+            })
+            self.assertTrue(connection.results[-1]["pattern"].startswith("N01:P10004"))
+            self.assertEqual(replies, [])
+
+            self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
+
     async def test_e1_partial_metadata_cannot_remove_colour_and_saved_effects(self):
         self.co.devices = {"lamp": {"type": 1, "did": "lamp", "series": "E1-30"}}
         self.co.api = SimpleNamespace(
