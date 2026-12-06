@@ -182,10 +182,11 @@ class LeproApi:
             "bootstrap" if self._host == REGION_DISCOVERY_HOST else "unknown",
         )
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, *, scene_list: bool = False) -> dict[str, str]:
+        version = "1.0.9.270" if scene_list else APP_VERSION
         headers = {
             "App-Name": APP_NAME,
-            "App-Version": APP_VERSION,
+            "App-Version": version,
             "Platform": "2",
             "Language": DEFAULT_LANGUAGE,
             "Slanguage": DEFAULT_LANGUAGE,
@@ -194,7 +195,21 @@ class LeproApi:
         }
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
-            headers["token"] = self.token
+            if not scene_list:
+                headers["token"] = self.token
+        if scene_list:
+            # Use a fixed Android profile for catalogue reads. None of these
+            # values identify the phone that owns the Lepro account.
+            model = "google/panther/Pixel 7/14"
+            headers.update(
+                {
+                    "Device-Model": model,
+                    "Device-System": "14",
+                    "GMT": "+0",
+                    "Screen-Size": "1080*2400",
+                    "User-Agent": f"LE/{version} (Android; {model}; OkHttp/4.2.1)",
+                }
+            )
         return headers
 
     async def _request(
@@ -240,7 +255,10 @@ class LeproApi:
                     method,
                     url,
                     **({"json": data} if json_body else {"data": data}),
-                    headers=self._headers(),
+                    headers=self._headers(
+                        scene_list=method == "GET"
+                        and path.startswith(("/v3/scene/list/", "/v2/scene/list/"))
+                    ),
                     allow_redirects=False,
                 )
                 status = response.status
