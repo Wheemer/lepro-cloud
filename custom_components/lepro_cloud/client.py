@@ -555,7 +555,10 @@ class LeproApi:
             f"timestamp/{_now_seconds()}",
         )
         return self._scene_response(
-            result, scope="group" if gid else "device", first_page=cursor == 0
+            result,
+            scope="group" if gid else "device",
+            first_page=cursor == 0,
+            target_context=device,
         )
 
     async def async_legacy_device_scenes(
@@ -580,10 +583,17 @@ class LeproApi:
             f"/v2/scene/list/fid/{quote(str(fid), safe='')}/did/"
             f"{quote(str(did), safe='')}/timestamp/{_now_seconds()}",
         )
-        return self._scene_response(result, scope="device_v2", first_page=True)
+        return self._scene_response(
+            result, scope="device_v2", first_page=True, target_context=device
+        )
 
     def _scene_response(
-        self, result: Mapping[str, Any], *, scope: str, first_page: bool
+        self,
+        result: Mapping[str, Any],
+        *,
+        scope: str,
+        first_page: bool,
+        target_context: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
         raw = result.get("list")
         if not isinstance(raw, list):
@@ -594,11 +604,16 @@ class LeproApi:
             )
         scenes = [scene for scene in raw if isinstance(scene, dict)]
         _LOGGER.debug(
-            "Lepro scene response: scope=%s first_page=%s returned=%d accepted=%d",
+            "Lepro scene response: scope=%s first_page=%s returned=%d accepted=%d "
+            "device=%s family=%s group=%s region=%s",
             scope,
             first_page,
             len(raw),
             len(scenes),
+            target_context.get("_scene_device_index"),
+            target_context.get("_scene_family_index"),
+            target_context.get("_scene_group_index"),
+            getattr(self, "region", None),
         )
         if raw and not scenes:
             raise LeproResponseError(
@@ -1056,8 +1071,14 @@ class LeproCoordinator:
             if embedded is not device.get("_merged_scenes"):
                 device["_embedded_scenes"] = embedded
             embedded = device.get("_embedded_scenes")
-            device["scenes"] = merge_scenes(
-                embedded if isinstance(embedded, list) else [], result
+            embedded_scenes = embedded if isinstance(embedded, list) else []
+            device["scenes"] = merge_scenes(embedded_scenes, result)
+            _LOGGER.debug(
+                "Lepro scene sources: device=%s embedded=%d direct=%d merged=%d",
+                device_index(self.devices, did),
+                len(embedded_scenes),
+                len(result),
+                len(device["scenes"]),
             )
 
         await self._load_group_scenes()
@@ -1086,13 +1107,25 @@ class LeproCoordinator:
                     if isinstance(fid, str) and fid.strip():
                         by_family.setdefault(fid, {})[did] = device
 
-        for fid, devices in by_family.items():
+        for family_index, (fid, devices) in enumerate(by_family.items(), 1):
             try:
                 groups = await self.api.async_light_groups(fid)
             except LeproApiError as err:
-                log_failure(_LOGGER, logging.DEBUG, "Lepro group discovery failed", err)
+                log_failure(
+                    _LOGGER,
+                    logging.DEBUG,
+                    "Lepro group discovery failed",
+                    err,
+                    family=family_index,
+                )
                 continue
-            for group in groups:
+            _LOGGER.debug(
+                "Lepro scene group discovery: family=%d groups=%d lights=%d",
+                family_index,
+                len(groups),
+                len(devices),
+            )
+            for group_index, group in enumerate(groups, 1):
                 gid = group.get("gid")
                 if not gid:
                     continue
@@ -1122,7 +1155,12 @@ class LeproCoordinator:
                 embedded = group.get("scenes")
                 try:
                     paged = await self._collect_scene_pages(
-                        {"fid": fid, "_scene_group_id": gid}
+                        {
+                            "fid": fid,
+                            "_scene_group_id": gid,
+                            "_scene_family_index": family_index,
+                            "_scene_group_index": group_index,
+                        }
                     )
                 except (LeproApiError, TimeoutError) as err:
                     log_failure(
@@ -1136,6 +1174,16 @@ class LeproCoordinator:
                     paged = []
                 scenes = merge_scenes(
                     embedded if isinstance(embedded, list) else [], paged
+                )
+                _LOGGER.debug(
+                    "Lepro scene group sources: family=%d group=%d members=%d "
+                    "embedded=%d paged=%d merged=%d",
+                    family_index,
+                    group_index,
+                    len(eligible),
+                    len(embedded) if isinstance(embedded, list) else 0,
+                    len(paged),
+                    len(scenes),
                 )
                 for did in eligible:
                     device = devices[did]
@@ -1177,7 +1225,23 @@ class LeproCoordinator:
         failure: LeproApiError | None = None
         for family_index, fid in enumerate(contexts, 1):
             key = (str(device.get("did")), str(fid))
-            scoped = {**device, "_family_ids": [str(fid)]}
+            scoped = {
+                **device,
+                "_family_ids": [str(fid)],
+                "_scene_device_index": device_index(
+                    getattr(self, "devices", {}), key[0]
+                ),
+                "_scene_family_index": family_index,
+            }
+            _LOGGER.debug(
+                "Lepro scene lookup: device=%s family=%d discovered_home=%s "
+                "reported_home=%s app_default_home=%s",
+                scoped["_scene_device_index"],
+                family_index,
+                isinstance(discovered, list) and fid in discovered,
+                reported is not None and fid == str(reported),
+                fid == default_family,
+            )
             try:
                 page = [
                     {**scene, "_family_id": str(fid)}
