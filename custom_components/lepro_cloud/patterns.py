@@ -71,6 +71,18 @@ def supports_custom_patterns(device: dict[str, Any]) -> bool:
     )
 
 
+def supports_effect_capture(device: dict[str, Any]) -> bool:
+    """Return whether this light uses the S1 Doodle pattern format."""
+    return product_series(device).startswith("S1-") and (
+        resolved_picker(device, PRODUCT_CONFIGS) == "diy2"
+    )
+
+
+def supports_saved_effects(device: dict[str, Any]) -> bool:
+    """Return whether the light can store named effects in Home Assistant."""
+    return supports_custom_patterns(device) or supports_effect_capture(device)
+
+
 _MOTION_RES = {
     name: re.compile(
         "^"

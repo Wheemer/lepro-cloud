@@ -54,6 +54,16 @@
         }
       }
     },
+    "save_current_effect": {
+      "name": "Save current effect",
+      "description": "Save the active effect reported by an S1 strip in Home Assistant.",
+      "fields": {
+        "name": {
+          "name": "Effect name",
+          "description": "The name to show in the light's Effect list."
+        }
+      }
+    },
     "play_pattern": {
       "name": "Play pattern",
       "description": "Plays a native pattern on an E1 or EE1 eaves light without saving it.",
