@@ -25,6 +25,7 @@ def _install_client_import_stubs() -> None:
         LIGHT="light",
         SELECT="select",
         SWITCH="switch",
+        TEXT="text",
     )
     aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
     aiohttp_client.async_get_clientsession = lambda hass: None
