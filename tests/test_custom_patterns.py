@@ -488,7 +488,7 @@ def test_custom_effects_notify_listeners_and_track_the_chosen_effect() -> None:
 
 E1_DEVICES = {
     "eaves": {"did": "eaves", **E1},
-    "bulb": {"did": "bulb", "type": 1, "series": "S1-10"},
+    "bulb": {"did": "bulb", "type": 1, "series": "B1"},
     "plug": {"did": "plug", "type": 2, "series": "P1"},
 }
 
@@ -499,7 +499,11 @@ def _effect_controls(series: str = "E1-60") -> tuple[Any, Any, Any, Any]:
     coordinator = FakeCoordinator()
     coordinator.devices = {
         **E1_DEVICES,
-        "eaves": {**E1_DEVICES["eaves"], "series": series},
+        "eaves": {
+            **E1_DEVICES["eaves"],
+            "series": series,
+            "_color_picker": "diy2" if series.startswith("S1-") else "diyEaves",
+        },
     }
     coordinator.custom_effects = effects
     entry = types.SimpleNamespace(runtime_data=coordinator)
@@ -518,7 +522,7 @@ def _effect_controls(series: str = "E1-60") -> tuple[Any, Any, Any, Any]:
     return effects, coordinator, picker, delete
 
 
-def test_only_e1_eaves_lights_get_the_saved_effect_controls() -> None:
+def test_compatible_lights_get_the_saved_effect_controls() -> None:
     _effects, _coordinator, picker, delete = _effect_controls()
 
     assert picker.device_id == delete.device_id == "eaves"
@@ -526,6 +530,53 @@ def test_only_e1_eaves_lights_get_the_saved_effect_controls() -> None:
     assert delete._attr_unique_id == "lepro_cloud_eaves_delete_saved_effect"
     assert picker._attr_entity_category == "config"
     assert delete._attr_entity_category == "config"
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_captures_replays_and_deletes_a_home_assistant_effect(series):
+    store, coordinator, picker, delete = _effect_controls(series)
+    light = _load_module("light")
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    coordinator.states["eaves"] = {
+        "online": 1,
+        "d1": 1,
+        "d2": 2,
+        "d50": pattern,
+        "d52": 537,
+    }
+    entity = light.LeproCloudLight(coordinator, "eaves", coordinator.devices["eaves"])
+    entity.hass = FakeHass()
+    asyncio.run(entity.async_added_to_hass())
+    asyncio.run(entity.async_save_current_effect("Evening"))
+    assert coordinator.commands == []
+    assert store.effects("eaves") == {"Evening": (pattern, 537)}
+    assert entity.effect_list == ["Evening (HA)"]
+    assert picker.options == ["Evening (HA)"]
+    asyncio.run(entity.async_turn_on(effect="Evening (HA)"))
+    assert coordinator.commands[-1] == (
+        "eaves",
+        {"d1": 1, "d2": 2, "d50": pattern, "d52": 537},
+    )
+    asyncio.run(picker.async_select_option("Evening (HA)"))
+    asyncio.run(delete.async_press())
+    assert entity.effect_list is None
+    assert len(coordinator.commands) == 1
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"d50": "N01:partial", "d52": 400},
+        {"d50": "N01:P1000500AA00Y4540064101;"},
+        {"d2": 1, "d50": "N01:P1000500AA00Y4540064101;", "d52": 400},
+    ],
+)
+def test_s1_capture_requires_a_complete_active_effect(state):
+    entity, coordinator = _e1_light(state, {"type": 1, "series": "S1-5"})
+    with pytest.raises(ServiceValidationError):
+        asyncio.run(entity.async_save_current_effect("Evening"))
+    assert coordinator.custom_effects.effects("light-1") == {}
+    assert coordinator.commands == []
 
 
 def test_saved_effect_controls_keep_stable_ids_and_join_the_lights_device() -> None:
@@ -702,9 +753,7 @@ def test_ee1_refuses_unverified_or_mismatched_coverage(reported) -> None:
 def test_ee1_checks_header_and_refuses_e1_white_patterns() -> None:
     light, coordinator = _e1_light(device={**E1, "series": "EE1-60"})
     with pytest.raises(ServiceValidationError, match="section lengths"):
-        asyncio.run(
-            light.async_play_pattern(EE1_SIDE_IN.replace("#V:0214", "#V:0215"))
-        )
+        asyncio.run(light.async_play_pattern(EE1_SIDE_IN.replace("#V:0214", "#V:0215")))
     with pytest.raises(ServiceValidationError, match="require RGB"):
         asyncio.run(light.async_play_pattern(E1_60_SAMPLES["white_dots"]))
     assert coordinator.commands == []

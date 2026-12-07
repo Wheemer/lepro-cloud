@@ -194,6 +194,10 @@ Remove it with `lepro_cloud.delete_effect` and the same `name`, with or without 
 
 Use the **Lepro Cloud: Apply shared effect** action to play an effect from a Lepro community share code. Select the target light and enter the code from the Lepro app. This plays the effect once.
 
+#### Save an S1 effect in Home Assistant
+
+Play an effect on your S1 strip, then run **Lepro Cloud: Save current effect** with the light and a name. Home Assistant stores the pattern and brightness reported by the strip. Choose **Name (HA)** in the light's **Effect** dropdown to replay it. To remove it, select it under **Saved effect** on the device page and press **Delete saved effect**.
+
 #### Pattern designer
 
 When an E1 or EE1 eaves light is set up, administrators get a **Lepro patterns** page in the sidebar for designing patterns without writing them by hand:
