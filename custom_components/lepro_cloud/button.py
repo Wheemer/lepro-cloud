@@ -14,7 +14,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .client import LeproCoordinator
 from .const import DOMAIN
 from .device import device_info, is_light, product_series
-from .patterns import supports_saved_effects
+from .light import async_capture_current_effect
+from .patterns import supports_effect_capture, supports_saved_effects
 from .protocol import DP_WORK_MODE, WORK_MODE_SCREEN_SYNC
 
 if TYPE_CHECKING:
@@ -37,6 +38,10 @@ async def async_setup_entry(
             entities.append(LeproCloudScreenSyncButton(coordinator, did, device))
         elif store is not None and supports_saved_effects(device):
             entities.append(LeproCloudDeleteSavedEffectButton(store, did, device))
+            if supports_effect_capture(device):
+                entities.append(
+                    LeproCloudCaptureEffectButton(coordinator, store, did, device)
+                )
     if entities:
         async_add_entities(entities)
 
@@ -104,3 +109,36 @@ class LeproCloudDeleteSavedEffectButton(ButtonEntity):
                 "Choose an effect in Saved effect before deleting"
             )
         await self.store.async_remove(self.device_id, name)
+
+
+class LeproCloudCaptureEffectButton(ButtonEntity):
+    """Save the active S1 effect using the name entered on the device page."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Save current effect"
+    _attr_icon = "mdi:content-save-outline"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        coordinator: LeproCoordinator,
+        store: CustomEffects,
+        did: str,
+        device: dict[str, Any],
+    ) -> None:
+        self.coordinator = coordinator
+        self.store = store
+        self.device_id = did
+        self.device = device
+        self._attr_unique_id = f"{DOMAIN}_{did}_save_current_effect"
+        self._attr_device_info = device_info(device, did, "Lepro Light")
+
+    async def async_press(self) -> None:
+        """Capture the current reported pattern for this light."""
+        await async_capture_current_effect(
+            self.coordinator,
+            self.device_id,
+            self.device,
+            self.store.capture_names.get(self.device_id, ""),
+        )

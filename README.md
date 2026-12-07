@@ -196,7 +196,7 @@ Use the **Lepro Cloud: Apply shared effect** action to play an effect from a Lep
 
 #### Save an S1 effect in Home Assistant
 
-Play an effect on your S1 strip, then run **Lepro Cloud: Save current effect** with the light and a name. Home Assistant stores the pattern and brightness reported by the strip. Choose **Name (HA)** in the light's **Effect** dropdown to replay it. To remove it, select it under **Saved effect** on the device page and press **Delete saved effect**.
+Play an effect on your S1 strip. Under **Configuration** on the light's device page, enter an **Effect name** and press **Save current effect**. Automations can also use the **Lepro Cloud: Save current effect** action. Home Assistant stores the pattern and brightness reported by the strip. Choose **Name (HA)** in the light's **Effect** dropdown to replay it. To remove it, select it under **Saved effect** on the device page and press **Delete saved effect**.
 
 #### Pattern designer
 

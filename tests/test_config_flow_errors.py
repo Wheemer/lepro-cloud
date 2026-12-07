@@ -24,6 +24,7 @@ def _load_config_flow_module() -> Any:
         LIGHT="light",
         SELECT="select",
         SWITCH="switch",
+        TEXT="text",
     )
 
     class ConfigFlow:

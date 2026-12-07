@@ -32,6 +32,7 @@ class CustomEffects:
             hass, STORAGE_VERSION, storage_key(entry_id)
         )
         self._effects: dict[str, dict[str, dict[str, Any]]] = {}
+        self.capture_names: dict[str, str] = {}
         self._selected: dict[str, str] = {}
         self._listeners: list[Callable[[str], None]] = []
 

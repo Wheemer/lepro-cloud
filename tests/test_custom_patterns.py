@@ -517,7 +517,12 @@ def _effect_controls(series: str = "E1-60") -> tuple[Any, Any, Any, Any]:
                 lambda items, key=platform: added.setdefault(key, []).extend(items),
             )
         )
-    (picker,), (delete,) = added["select"], added["button"]
+    (picker,) = added["select"]
+    delete = next(
+        entity
+        for entity in added["button"]
+        if entity._attr_name == "Delete saved effect"
+    )
     asyncio.run(picker.async_added_to_hass())
     return effects, coordinator, picker, delete
 
@@ -576,6 +581,49 @@ def test_s1_capture_requires_a_complete_active_effect(state):
     with pytest.raises(ServiceValidationError):
         asyncio.run(entity.async_save_current_effect("Evening"))
     assert coordinator.custom_effects.effects("light-1") == {}
+    assert coordinator.commands == []
+
+
+def test_s1_device_page_name_and_button_capture_only_the_target():
+    store, _ = _load_custom_effects(None)
+    asyncio.run(store.async_load())
+    coordinator = FakeCoordinator()
+    coordinator.custom_effects = store
+    coordinator.devices = {
+        "one": {"type": 1, "series": "S1-5"},
+        "two": {"type": 1, "series": "S1-30"},
+        "bulb": {"type": 1, "series": "B1"},
+    }
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    coordinator.states["two"] = {
+        "online": 1,
+        "d1": 1,
+        "d2": 2,
+        "d50": pattern,
+        "d52": 537,
+    }
+    entry = types.SimpleNamespace(runtime_data=coordinator)
+    names, buttons = [], []
+    asyncio.run(_load_module("text").async_setup_entry(None, entry, names.extend))
+    asyncio.run(_load_module("button").async_setup_entry(None, entry, buttons.extend))
+    first, second = names
+    capture = next(
+        button
+        for button in buttons
+        if button._attr_name == "Save current effect" and button.device_id == "two"
+    )
+    assert [entity.device_id for entity in names] == ["one", "two"]
+    assert first._attr_entity_category == capture._attr_entity_category == "config"
+    assert second._attr_device_info == capture._attr_device_info
+    with pytest.raises(ServiceValidationError, match="name must not be empty"):
+        asyncio.run(capture.async_press())
+    asyncio.run(first.async_set_value("Other strip"))
+    asyncio.run(second.async_set_value("Evening"))
+    assert first.native_value == "Other strip"
+    assert second.native_value == "Evening"
+    asyncio.run(capture.async_press())
+    assert store.effects("one") == {}
+    assert store.effects("two") == {"Evening": (pattern, 537)}
     assert coordinator.commands == []
 
 
