@@ -239,6 +239,7 @@ def rest_operation(path: str) -> str:
     if path in exact:
         return exact[path]
     for prefix, label in (
+        ("/leffect/use?", "shared_effect"),
         ("/family/list/", "family_discovery"),
         ("/v3/device/list/", "device_discovery"),
         ("/v3/scene/list/", "scene_list"),

@@ -44,6 +44,16 @@
     }
   },
   "services": {
+    "apply_shared_effect": {
+      "name": "Apply shared effect",
+      "description": "Play a Lepro community effect on the selected light.",
+      "fields": {
+        "code": {
+          "name": "Share code",
+          "description": "The effect share code from the Lepro app."
+        }
+      }
+    },
     "play_pattern": {
       "name": "Play pattern",
       "description": "Plays a native pattern on an E1 or EE1 eaves light without saving it.",
