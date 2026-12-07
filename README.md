@@ -190,6 +190,10 @@ data:
 
 Remove it with `lepro_cloud.delete_effect` and the same `name`, with or without `(HA)`. Or, from the light's device page, pick it in **Saved effect** and press **Delete saved effect**; both are under Configuration. The light's `custom_effects` attribute lists every pattern saved in Home Assistant. Saved patterns are stored in Home Assistant, not in your Lepro account, so they don't appear in the Lepro app. A pattern that doesn't match the light is refused and nothing is sent.
 
+#### Community effects
+
+Use the **Lepro Cloud: Apply shared effect** action to play an effect from a Lepro community share code. Select the target light and enter the code from the Lepro app. This plays the effect once.
+
 #### Pattern designer
 
 When an E1 or EE1 eaves light is set up, administrators get a **Lepro patterns** page in the sidebar for designing patterns without writing them by hand:

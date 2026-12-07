@@ -50,3 +50,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
         func="async_delete_effect",
         schema={vol.Required("name"): cv.string},
     )
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "apply_shared_effect",
+        entity_domain="light",
+        func="async_apply_shared_effect",
+        schema={vol.Required("code"): cv.string},
+    )

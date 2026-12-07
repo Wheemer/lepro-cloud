@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import paho.mqtt.client as mqtt
 from aiohttp import ClientError
@@ -516,6 +516,21 @@ class LeproApi:
         if failure is not None and not accessible:
             raise failure
         return list(devices.values())
+
+    async def async_shared_effect(self, did: str, code: str) -> dict[str, Any]:
+        """Resolve a community share code for exactly one requested light."""
+        query = urlencode({"code": code, "did": did, "platform": "app"})
+        result = await self._request("POST", f"/leffect/use?{query}")
+        targets = result.get("dvcs")
+        if isinstance(targets, list):
+            for target in targets:
+                if isinstance(target, dict) and str(target.get("did")) == did:
+                    return {"dp": target.get("dp"), "res": target.get("command")}
+        raise LeproResponseError(
+            "Lepro returned no shared effect for this light",
+            reason="shared_effect_target_missing",
+            region=self.region,
+        )
 
     async def async_light_groups(self, fid: str) -> list[dict[str, Any]]:
         """Read the group catalog used by the APK's group screen."""

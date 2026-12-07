@@ -28,7 +28,7 @@ from .capabilities import (
     uses_pattern_cct,
 )
 from .catalog import BULB_PRESETS, PRODUCT_CONFIGS
-from .client import LeproCoordinator
+from .client import LeproApiError, LeproCoordinator
 from .const import DOMAIN
 from .device import device_info, is_light, product_series
 from .log_helpers import device_details, device_index, safe_picker, state_fields
@@ -72,7 +72,7 @@ from .protocol import (
     state_is_on,
     white_payload,
 )
-from .scenes import effect_family, favourite_entries
+from .scenes import effect_family, favourite_entries, selected_effect
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -472,6 +472,42 @@ class LeproCloudLight(LightEntity):
         return ha_to_lepro_brightness(
             self.brightness or 255, effect=True, series=series, firmware=firmware
         )
+
+    async def async_apply_shared_effect(self, code: str) -> None:
+        """Apply a Lepro community share code to this light."""
+        code = code.strip()
+        if not code or len(code) > 128:
+            raise ServiceValidationError("Enter a valid Lepro share code")
+        if not self.available:
+            raise ServiceValidationError("The Lepro light is unavailable")
+        try:
+            effect = await self.coordinator.api.async_shared_effect(
+                self.device_id, code
+            )
+        except LeproApiError:
+            raise ServiceValidationError(
+                "Lepro could not resolve the shared effect for this light"
+            ) from None
+        selected = selected_effect({"d5": effect}, None)
+        if selected is None:
+            raise ServiceValidationError("Lepro returned an unsupported shared effect")
+        datapoint, value = selected
+        level = self._pattern_level(None)
+        values: dict[str, Any] = {
+            **on_payload(True),
+            DP_WORK_MODE: WORK_MODE_SCENE,
+            datapoint: value,
+        }
+        if datapoint == "d50":
+            values[DP_RGBIC_BRIGHTNESS] = level
+        elif datapoint == DP_COLOR:
+            values[DP_COLOR] = f"{value[:8]}{level:04X}"
+        elif datapoint in {DP_BRIGHTNESS, DP_RGBIC_BRIGHTNESS}:
+            values[datapoint] = level
+        await self.hass.async_add_executor_job(
+            self.coordinator.command, self.device_id, values
+        )
+        self._numeric_scene = None
 
     async def async_play_pattern(
         self, pattern: str, brightness_pct: int | None = None
