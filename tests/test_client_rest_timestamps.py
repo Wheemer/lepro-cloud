@@ -307,6 +307,32 @@ def test_certificate_http_failure_becomes_retryable_api_error() -> None:
         raise AssertionError("expected LeproApiError")
 
 
+def test_shared_effect_uses_app_route_and_matches_requested_device():
+    client = _load_client_module()
+    data = {
+        "dvcs": [
+            {"did": "other", "dp": "d50", "command": "wrong"},
+            {"did": "light", "dp": "d50", "command": "pattern"},
+        ]
+    }
+    session = RecordingSession(
+        [FakeResponse({"code": 0, "data": data}) for _ in range(2)]
+    )
+    api = _api(client, session)
+    assert asyncio.run(api.async_shared_effect("light", "share+code")) == {
+        "dp": "d50",
+        "res": "pattern",
+    }
+    request = session.requests[0]
+    assert request["method"] == "POST"
+    assert request["url"].endswith(
+        "/leffect/use?code=share%2Bcode&did=light&platform=app"
+    )
+    assert request["data"] is None
+    with pytest.raises(client.LeproResponseError, match="no shared effect"):
+        asyncio.run(api.async_shared_effect("missing", "share+code"))
+
+
 def test_device_scene_url_uses_the_app_scene_endpoint(monkeypatch: Any) -> None:
     client_module = _load_client_module()
     monkeypatch.setattr(client_module.time, "time", lambda: 1720000000.789)

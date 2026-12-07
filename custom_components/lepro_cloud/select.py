@@ -16,7 +16,7 @@ from .client import LeproCoordinator
 from .const import DOMAIN
 from .custom_effects import CustomEffects
 from .device import device_info, is_light
-from .patterns import custom_label, custom_name, supports_custom_patterns
+from .patterns import custom_label, custom_name, supports_saved_effects
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ async def async_setup_entry(
     async_add_entities(
         LeproCloudSavedEffectSelect(coordinator, store, did, device)
         for did, device in coordinator.devices.items()
-        if is_light(device) and supports_custom_patterns(device)
+        if is_light(device) and supports_saved_effects(device)
     )
 
 

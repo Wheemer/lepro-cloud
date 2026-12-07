@@ -1021,6 +1021,31 @@ def test_strip_device_favorites_survive_a_later_page_failure() -> None:
         )
 
 
+def test_apply_shared_effect_sends_pattern_and_rejects_unsupported_commands():
+    light = _load_module("light")
+    coordinator = FakeCoordinator()
+    coordinator.states["light-1"] = {"online": 1}
+    pattern = "N01:P1000100FF00F210001001EU3V3000640000E1;"
+    returned = {"dp": "d50", "res": pattern}
+
+    async def resolve(did, code):
+        assert (did, code) == ("light-1", "shared")
+        return returned
+
+    coordinator.api = types.SimpleNamespace(async_shared_effect=resolve)
+    device = {"type": 1, "series": "S1-30", "fwVersion": "2.1.13"}
+    entity = light.LeproCloudLight(coordinator, "light-1", device)
+    entity.hass = FakeHass()
+    asyncio.run(entity.async_apply_shared_effect(" shared "))
+    assert coordinator.commands == [
+        ("light-1", {"d1": 1, "d2": 2, "d50": pattern, "d52": 1000})
+    ]
+    returned.update({"dp": "d100", "res": "1"})
+    with pytest.raises(ServiceValidationError, match="unsupported shared effect"):
+        asyncio.run(entity.async_apply_shared_effect("shared"))
+    assert len(coordinator.commands) == 1
+
+
 def test_s1_favorites_accept_apk_hs_prefix_and_brightness_only_without_res():
     light = _load_module("light")
     coordinator = FakeCoordinator()

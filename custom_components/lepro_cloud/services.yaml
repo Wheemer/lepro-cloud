@@ -51,3 +51,26 @@ delete_effect:
       example: "Christmas"
       selector:
         text:
+
+apply_shared_effect:
+  target:
+    entity:
+      integration: lepro_cloud
+      domain: light
+  fields:
+    code:
+      required: true
+      selector:
+        text:
+
+save_current_effect:
+  target:
+    entity:
+      integration: lepro_cloud
+      domain: light
+  fields:
+    name:
+      required: true
+      example: "Evening"
+      selector:
+        text:

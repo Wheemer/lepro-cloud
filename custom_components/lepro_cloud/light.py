@@ -28,7 +28,7 @@ from .capabilities import (
     uses_pattern_cct,
 )
 from .catalog import BULB_PRESETS, PRODUCT_CONFIGS
-from .client import LeproCoordinator
+from .client import LeproApiError, LeproCoordinator
 from .const import DOMAIN
 from .device import device_info, is_light, product_series
 from .log_helpers import device_details, device_index, safe_picker, state_fields
@@ -38,6 +38,8 @@ from .patterns import (
     custom_name,
     parse_pattern,
     supports_custom_patterns,
+    supports_effect_capture,
+    supports_saved_effects,
     tb1_motion_payloads,
     validate_pattern,
 )
@@ -72,7 +74,7 @@ from .protocol import (
     state_is_on,
     white_payload,
 )
-from .scenes import effect_family, favourite_entries
+from .scenes import effect_family, favourite_entries, selected_effect
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,7 +128,7 @@ class LeproCloudLight(LightEntity):
         """Register for MQTT state updates and saved-effect changes."""
         self.async_on_remove(self.coordinator.listen(self._async_device_updated))
         store = getattr(self.coordinator, "custom_effects", None)
-        if store is not None and self._supports_custom_patterns:
+        if store is not None and supports_saved_effects(self.device):
             self.async_on_remove(store.listen(self._async_device_updated))
 
     def _async_device_updated(self, did: str) -> None:
@@ -141,12 +143,14 @@ class LeproCloudLight(LightEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Expose the LED count and the effects saved in Home Assistant."""
-        if not self._supports_custom_patterns:
+        if not supports_saved_effects(self.device):
             return None
-        return {
-            ATTR_LED_COUNT: self._led_count,
+        attributes: dict[str, Any] = {
             ATTR_CUSTOM_EFFECTS: [custom_label(name) for name in self._custom_effects],
         }
+        if self._supports_custom_patterns:
+            attributes[ATTR_LED_COUNT] = self._led_count
+        return attributes
 
     @property
     def is_on(self) -> bool | None:
@@ -388,7 +392,7 @@ class LeproCloudLight(LightEntity):
     @property
     def _custom_effects(self) -> dict[str, tuple[str, int]]:
         store = getattr(self.coordinator, "custom_effects", None)
-        if store is None or not self._supports_custom_patterns:
+        if store is None or not supports_saved_effects(self.device):
             return {}
         return store.effects(self.device_id)
 
@@ -473,6 +477,42 @@ class LeproCloudLight(LightEntity):
             self.brightness or 255, effect=True, series=series, firmware=firmware
         )
 
+    async def async_apply_shared_effect(self, code: str) -> None:
+        """Apply a Lepro community share code to this light."""
+        code = code.strip()
+        if not code or len(code) > 128:
+            raise ServiceValidationError("Enter a valid Lepro share code")
+        if not self.available:
+            raise ServiceValidationError("The Lepro light is unavailable")
+        try:
+            effect = await self.coordinator.api.async_shared_effect(
+                self.device_id, code
+            )
+        except LeproApiError:
+            raise ServiceValidationError(
+                "Lepro could not resolve the shared effect for this light"
+            ) from None
+        selected = selected_effect({"d5": effect}, None)
+        if selected is None:
+            raise ServiceValidationError("Lepro returned an unsupported shared effect")
+        datapoint, value = selected
+        level = self._pattern_level(None)
+        values: dict[str, Any] = {
+            **on_payload(True),
+            DP_WORK_MODE: WORK_MODE_SCENE,
+            datapoint: value,
+        }
+        if datapoint == "d50":
+            values[DP_RGBIC_BRIGHTNESS] = level
+        elif datapoint == DP_COLOR:
+            values[DP_COLOR] = f"{value[:8]}{level:04X}"
+        elif datapoint in {DP_BRIGHTNESS, DP_RGBIC_BRIGHTNESS}:
+            values[datapoint] = level
+        await self.hass.async_add_executor_job(
+            self.coordinator.command, self.device_id, values
+        )
+        self._numeric_scene = None
+
     async def async_play_pattern(
         self, pattern: str, brightness_pct: int | None = None
     ) -> None:
@@ -494,6 +534,36 @@ class LeproCloudLight(LightEntity):
         self, name: str, pattern: str, brightness_pct: int = 100
     ) -> None:
         """Save a named pattern in Home Assistant for the Effect list."""
+        await self._save_named_pattern(
+            name, self._checked_pattern(pattern), int(brightness_pct) * 10
+        )
+
+    async def async_save_current_effect(self, name: str) -> None:
+        """Save the active S1 pattern reported by the light."""
+        if not supports_effect_capture(self.device):
+            raise ServiceValidationError(
+                "Saving the current effect requires an S1 strip"
+            )
+        state = self.coordinator.states.get(self.device_id, {})
+        if not self.available or not self.is_on or self._work_mode != WORK_MODE_SCENE:
+            raise ServiceValidationError(
+                "Play an effect on the S1 strip before saving it"
+            )
+        pattern = state.get("d50")
+        level = parse_wire_integer(state.get(DP_RGBIC_BRIGHTNESS))
+        # Capture a complete native frame without applying the E1 editor grammar.
+        if (
+            not isinstance(pattern, str)
+            or re.fullmatch(r"N01:P[0-9][A-Za-z0-9]{8,8189};", pattern) is None
+            or level is None
+            or not 1 <= level <= 1000
+        ):
+            raise ServiceValidationError(
+                "The S1 strip has not reported a complete effect and brightness"
+            )
+        await self._save_named_pattern(name, pattern, level)
+
+    async def _save_named_pattern(self, name: str, pattern: str, level: int) -> None:
         store = getattr(self.coordinator, "custom_effects", None)
         if store is None:
             raise ServiceValidationError(
@@ -506,8 +576,7 @@ class LeproCloudLight(LightEntity):
             raise ServiceValidationError(
                 f"A Lepro favourite is already called {custom_label(name)!r}"
             )
-        pattern = self._checked_pattern(pattern)
-        await store.async_set(self.device_id, name, pattern, int(brightness_pct) * 10)
+        await store.async_set(self.device_id, name, pattern, level)
 
     async def async_delete_effect(self, name: str) -> None:
         """Remove a pattern saved in Home Assistant."""
@@ -590,7 +659,12 @@ class LeproCloudLight(LightEntity):
             )
 
         if requested is not None:
-            datapoint, value, _ = requested
+            datapoint, value, saved_level = requested
+            captured = (
+                supports_effect_capture(self.device)
+                and custom_name(requested_name) in self._custom_effects
+                and requested_name not in self._cloud_scene_entries
+            )
             if (
                 datapoint == "d50"
                 and self._supports_custom_patterns
@@ -603,7 +677,11 @@ class LeproCloudLight(LightEntity):
             # payloads. All other scene datapoints already encode their own
             # values and must remain byte-for-byte intact.
             if datapoint == "d50":
-                values[DP_RGBIC_BRIGHTNESS] = level(effect=True)
+                values[DP_RGBIC_BRIGHTNESS] = (
+                    saved_level
+                    if captured and ATTR_BRIGHTNESS not in kwargs
+                    else level(effect=True)
+                )
             elif datapoint == "d6" and ATTR_BRIGHTNESS in kwargs:
                 values["d6"] = scene_brightness(value, level(effect=True))
             elif datapoint == "d5":

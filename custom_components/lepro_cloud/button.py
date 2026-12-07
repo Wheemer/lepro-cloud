@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .client import LeproCoordinator
 from .const import DOMAIN
 from .device import device_info, is_light, product_series
-from .patterns import supports_custom_patterns
+from .patterns import supports_saved_effects
 from .protocol import DP_WORK_MODE, WORK_MODE_SCREEN_SYNC
 
 if TYPE_CHECKING:
@@ -35,7 +35,7 @@ async def async_setup_entry(
             continue
         if product_series(device) == "STV1":
             entities.append(LeproCloudScreenSyncButton(coordinator, did, device))
-        elif store is not None and supports_custom_patterns(device):
+        elif store is not None and supports_saved_effects(device):
             entities.append(LeproCloudDeleteSavedEffectButton(store, did, device))
     if entities:
         async_add_entities(entities)
