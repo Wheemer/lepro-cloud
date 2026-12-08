@@ -131,6 +131,42 @@ def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection() -> Non
     coordinator.tmp.cleanup()
 
 
+def test_bc1_startup_retry_probes_only_bulbs_without_state():
+    module = _load_client_module()
+    coordinator = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    broker = coordinator.client = RecordingMqttClient()
+    coordinator.devices = {str(i): {"series": "BC1", "type": 1} for i in range(1, 5)}
+    coordinator.states = {"1": {"online": 1}, "2": {"online": 1}}
+    coordinator._fresh = {"1", "2"}
+    coordinator._stopping = False
+    coordinator.connected = True
+    coordinator._state_query_retries = 0
+    coordinator.listeners = set()
+    coordinator.hass = types.SimpleNamespace(
+        loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
+    )
+
+    coordinator._retry_missing_state(broker, 2)
+    assert len(broker.publishes) == 6
+    assert {topic for topic, _, _ in broker.publishes} == {
+        f"le/{did}/prp/{suffix}"
+        for did in ("3", "4")
+        for suffix in ("get", "dsr/app/get")
+    }
+    for did in ("3", "4"):
+        assert not coordinator.device_available(did)
+        assert (f"le/{did}/prp/dsr/app/get", '{"d":["d1"]}', 0) in broker.publishes
+        coordinator._on_message(
+            broker,
+            None,
+            types.SimpleNamespace(
+                topic=f"le/{did}/prp/dsr/app/getr", payload=b'{"d":{"d1":0}}'
+            ),
+        )
+        assert coordinator.device_available(did)
+        assert coordinator.states[did]["d1"] == 0
+
+
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
 def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     client_module = _load_client_module()
