@@ -49,13 +49,18 @@ from .log_helpers import (
     state_fields,
 )
 from .mqtt_key import MqttKeyError, load_mqtt_private_key
+from .patterns import supports_effect_capture
 from .protocol import (
     DP_ONLINE,
+    DP_RGBIC_BRIGHTNESS,
+    DP_WORK_MODE,
+    WORK_MODE_SCENE,
     infer_report,
     make_get_payload,
     make_set_payload,
     parse_wire_integer,
     state_datapoints_for_series,
+    state_is_on,
     subscription_topics,
     topic_get,
     topic_online_probe,
@@ -759,6 +764,8 @@ class LeproCoordinator:
         self.devices: dict[str, dict[str, Any]] = {}
         self.effect_types: dict[str, str] = {}
         self.states: dict[str, dict[str, Any]] = {}
+        self.capture_reports: dict[str, tuple[str, int]] = {}
+        self._capture_queries: dict[tuple[str, int], dict[str, Any]] = {}
         self.listeners: set[Callable[[str], None]] = set()
         self.client: mqtt.Client | None = None
         self.tmp: tempfile.TemporaryDirectory[str] | None = None
@@ -1618,6 +1625,8 @@ class LeproCoordinator:
         self._cancel_initial_state_retry()
         if connected:
             self._fresh = set()
+            self.capture_reports.clear()
+            self._capture_queries.clear()
             for state in self.states.values():
                 state.pop(DP_ONLINE, None)
             if self.devices:
@@ -1739,9 +1748,20 @@ class LeproCoordinator:
                     clean.get(DP_ONLINE),
                     clean.get("d2"),
                 )
-                self.hass.loop.call_soon_threadsafe(
-                    self._dispatch_mqtt, _client, self._apply_report, did, clean
-                )
+                identifier = payload.get("id")
+                if topic_kind == "getr" and type(identifier) is int:
+                    self.hass.loop.call_soon_threadsafe(
+                        self._dispatch_mqtt,
+                        _client,
+                        self._apply_report,
+                        did,
+                        clean,
+                        identifier,
+                    )
+                else:
+                    self.hass.loop.call_soon_threadsafe(
+                        self._dispatch_mqtt, _client, self._apply_report, did, clean
+                    )
             else:
                 self.hass.loop.call_soon_threadsafe(
                     self._record_report_filter, len(state), True
@@ -1822,7 +1842,9 @@ class LeproCoordinator:
             extra += ("d52",)
         return state_datapoints_for_series(series, extra)
 
-    def _publish_state_query(self, client: mqtt.Client, did: str) -> bool:
+    def _publish_state_query(
+        self, client: mqtt.Client, did: str, *, capture_id: int | None = None
+    ) -> bool:
         """Expose queue failure without logging topics or an external traceback."""
         try:
             datapoints = self._state_query_datapoints(self.devices[did])
@@ -1834,9 +1856,10 @@ class LeproCoordinator:
             if product_series(self.devices[did]).startswith("S1-"):
                 optional.add("d53")
             standard = tuple(dp for dp in datapoints if dp not in optional)
-            result = client.publish(
-                topic_get(did), json.dumps(make_get_payload(standard)), qos=0
-            )
+            payload = make_get_payload(standard)
+            if capture_id is not None:
+                payload["id"] = capture_id
+            result = client.publish(topic_get(did), json.dumps(payload), qos=0)
             if result is None or result.rc == mqtt.MQTT_ERR_SUCCESS:
                 for datapoint in datapoints:
                     if datapoint in optional:
@@ -1884,6 +1907,29 @@ class LeproCoordinator:
     def _query_device(self, did: str) -> None:
         if self.client and self.connected and did in self.devices:
             self._publish_state_query(self.client, did)
+
+    def request_capture_state(self, did: str) -> int | None:
+        """Queue the standard status query and track its effect fields."""
+        client = self.client
+        if (
+            not client
+            or not self.connected
+            or self._stopping
+            or did not in self.devices
+        ):
+            return None
+        identifier = make_get_payload()["id"]
+        while (did, identifier) in self._capture_queries:
+            identifier = make_get_payload()["id"]
+        self._capture_queries[did, identifier] = {}
+        if self._publish_state_query(client, did, capture_id=identifier):
+            return identifier
+        self.finish_capture_state(did, identifier)
+        return None
+
+    def finish_capture_state(self, did: str, identifier: int) -> None:
+        """Discard fragments when Save completes, times out or is cancelled."""
+        self._capture_queries.pop((did, identifier), None)
 
     def _expire_command(self, identifier: int) -> None:
         with self._command_lock:
@@ -1946,11 +1992,16 @@ class LeproCoordinator:
                 self, "_rejected_state_reports", 0
             ) + int(rejected)
 
-    def _apply_report(self, did: str, state: dict[str, Any]) -> None:
+    def _apply_report(
+        self, did: str, state: dict[str, Any], identifier: int | None = None
+    ) -> None:
         """Apply a broker report on Home Assistant's event loop."""
         if self._stopping:
             return
-        self.states.setdefault(did, {}).update(state)
+        cached = self.states.setdefault(did, {})
+        cached.update(state)
+        if supports_effect_capture(self.devices.get(did, {})):
+            self._update_capture_report(did, state, cached, identifier)
         if not hasattr(self, "_fresh"):
             self._fresh = set()
         if DP_ONLINE in state:
@@ -1959,6 +2010,55 @@ class LeproCoordinator:
         if self.devices.keys() <= self._fresh:
             self._cancel_initial_state_retry()
         self._notify(did)
+
+    def _update_capture_report(
+        self,
+        did: str,
+        report: dict[str, Any],
+        cached: dict[str, Any],
+        identifier: int | None,
+    ) -> None:
+        """Remember brightness only when it can be tied to the current pattern."""
+        if (
+            not state_is_on(cached)
+            or cached.get(DP_WORK_MODE) != WORK_MODE_SCENE
+            or cached.get(DP_ONLINE) == 0
+        ):
+            self.capture_reports.pop(did, None)
+            for (device_id, _), fields in self._capture_queries.items():
+                if device_id == did:
+                    fields.clear()
+            return
+
+        pattern = report.get("d50")
+        brightness = report.get(DP_RGBIC_BRIGHTNESS)
+        previous = self.capture_reports.get(did)
+        if previous is not None and (
+            (pattern is not None and pattern != previous[0])
+            or (brightness is not None and brightness != previous[1])
+        ):
+            self.capture_reports.pop(did)
+
+        for (device_id, query_id), fields in self._capture_queries.items():
+            if device_id != did:
+                continue
+            if query_id != identifier:
+                # An intervening change can supersede the query's snapshot.
+                if pattern is not None or brightness is not None:
+                    fields.clear()
+                continue
+            if pattern is not None:
+                if "d50" in fields and fields["d50"] != pattern:
+                    fields.clear()
+                fields["d50"] = pattern
+            if brightness is not None:
+                fields[DP_RGBIC_BRIGHTNESS] = brightness
+            if fields.keys() >= {"d50", DP_RGBIC_BRIGHTNESS}:
+                pattern, brightness = fields["d50"], fields[DP_RGBIC_BRIGHTNESS]
+                fields.clear()
+
+        if pattern is not None and brightness is not None:
+            self.capture_reports[did] = (pattern, brightness)
 
     def _schedule_device_updates(self) -> None:
         """Schedule availability updates from the MQTT callback thread."""

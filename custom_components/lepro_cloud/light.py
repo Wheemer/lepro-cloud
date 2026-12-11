@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -80,6 +81,22 @@ _LOGGER = logging.getLogger(__name__)
 
 ATTR_LED_COUNT = "led_count"
 ATTR_CUSTOM_EFFECTS = "custom_effects"
+CAPTURE_REFRESH_TIMEOUT = 5
+
+
+def _current_capture(coordinator: LeproCoordinator, did: str) -> tuple[str, int] | None:
+    state = coordinator.states.get(did, {})
+    if (
+        not coordinator.device_available(did)
+        or not state_is_on(state)
+        or parse_wire_integer(state.get(DP_WORK_MODE)) != WORK_MODE_SCENE
+    ):
+        return None
+    pattern, level = coordinator.capture_reports.get(did, ("", 0))
+    # Capture the native frame without applying the E1 editor grammar.
+    if re.fullmatch(r"N01:P[0-9][A-Za-z0-9]{8,8189};", pattern) and 1 <= level <= 1000:
+        return pattern, level
+    return None
 
 
 async def async_capture_current_effect(
@@ -88,25 +105,35 @@ async def async_capture_current_effect(
     """Store the active S1 pattern for the entity action and device-page button."""
     if not supports_effect_capture(device):
         raise ServiceValidationError("Saving the current effect requires an S1 strip")
-    state = coordinator.states.get(did, {})
-    if (
-        not coordinator.device_available(did)
-        or not state_is_on(state)
-        or parse_wire_integer(state.get(DP_WORK_MODE)) != WORK_MODE_SCENE
-    ):
-        raise ServiceValidationError("Play an effect on the S1 strip before saving it")
-    pattern = state.get("d50")
-    level = parse_wire_integer(state.get(DP_RGBIC_BRIGHTNESS))
-    # Capture a complete native frame without applying the E1 editor grammar.
-    if (
-        not isinstance(pattern, str)
-        or re.fullmatch(r"N01:P[0-9][A-Za-z0-9]{8,8189};", pattern) is None
-        or level is None
-        or not 1 <= level <= 1000
-    ):
+    capture = _current_capture(coordinator, did)
+    if capture is None:
+        updated = asyncio.Event()
+
+        def on_report(device_id: str) -> None:
+            if device_id == did:
+                updated.set()
+
+        remove_listener = coordinator.listen(on_report)
+        identifier = None
+        try:
+            identifier = coordinator.request_capture_state(did)
+            if identifier is not None:
+                async with asyncio.timeout(CAPTURE_REFRESH_TIMEOUT):
+                    while (capture := _current_capture(coordinator, did)) is None:
+                        await updated.wait()
+                        updated.clear()
+        except TimeoutError:
+            pass
+        finally:
+            if identifier is not None:
+                coordinator.finish_capture_state(did, identifier)
+            remove_listener()
+    if capture is None:
         raise ServiceValidationError(
-            "The S1 strip has not reported a complete effect and brightness"
+            "The S1 strip has not reported a complete effect and brightness. "
+            "Play an effect on the strip and try again."
         )
+    pattern, level = capture
     await _save_named_pattern(
         coordinator,
         did,

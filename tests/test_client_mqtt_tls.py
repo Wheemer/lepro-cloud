@@ -172,6 +172,8 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     client_module = _load_client_module()
     mqtt_client = RecordingMqttClient()
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
+    coordinator.capture_reports = {}
+    coordinator._capture_queries = {}
     coordinator.devices = {"123": {"did": "123", "series": series, "type": 1}}
     coordinator.connected = False
     coordinator._stopping = False
@@ -232,6 +234,8 @@ def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> No
     client_module = _load_client_module()
     mqtt_client = RecordingMqttClient()
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
+    coordinator.capture_reports = {}
+    coordinator._capture_queries = {}
     coordinator.devices = {
         "tb2-1": {
             "did": "tb2-1",
@@ -338,6 +342,8 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
 def test_idle_recovery_probes_only_unavailable_lights_and_accepts_power_reply():
     module = _load_client_module()
     co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    co.capture_reports = {}
+    co._capture_queries = {}
     co.client = RecordingMqttClient()
     co.devices = {
         "101": {"type": 1, "series": "S1-30"},
