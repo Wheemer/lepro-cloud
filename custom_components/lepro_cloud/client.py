@@ -60,7 +60,6 @@ from .protocol import (
     make_set_payload,
     parse_wire_integer,
     state_datapoints_for_series,
-    state_is_on,
     subscription_topics,
     topic_get,
     topic_online_probe,
@@ -1798,7 +1797,7 @@ class LeproCoordinator:
                     clean.get("d2"),
                 )
                 identifier = payload.get("id")
-                if topic_kind == "getr" and type(identifier) is int:
+                if topic_kind in {"getr", "dsr/app/getr"} and type(identifier) is int:
                     self.hass.loop.call_soon_threadsafe(
                         self._dispatch_mqtt,
                         _client,
@@ -1986,7 +1985,7 @@ class LeproCoordinator:
             self._publish_state_query(self.client, did)
 
     def request_capture_state(self, did: str) -> int | None:
-        """Queue the standard status query and track its effect fields."""
+        """Request status and an APK-style targeted pattern/brightness pair."""
         client = self.client
         if (
             not client
@@ -1999,10 +1998,33 @@ class LeproCoordinator:
         while (did, identifier) in self._capture_queries:
             identifier = make_get_payload()["id"]
         self._capture_queries[did, identifier] = {}
-        if self._publish_state_query(client, did, capture_id=identifier):
+        status_queued = self._publish_state_query(client, did, capture_id=identifier)
+        pair_queued = self._publish_capture_pair(client, did)
+        if status_queued or pair_queued:
             return identifier
         self.finish_capture_state(did, identifier)
         return None
+
+    def _publish_capture_pair(self, client: mqtt.Client, did: str) -> bool:
+        """Use AIotUtils.getDpState's direct search-topic read for d50/d52."""
+        try:
+            result = client.publish(
+                topic_online_probe(did), '{"d":["d50","d52"]}', qos=0
+            )
+        except Exception as err:  # noqa: BLE001 - sanitize broker exception text
+            log_failure(_LOGGER, logging.DEBUG, "Lepro capture pair query failed", err)
+            return False
+        if result is not None and result.rc != mqtt.MQTT_ERR_SUCCESS:
+            _LOGGER.debug(
+                "Lepro capture pair query rejected: code=%s", safe_code(result.rc)
+            )
+            return False
+        _LOGGER.debug(
+            "Lepro capture pair query queued: device=%s datapoints=%s",
+            device_index(self.devices, did),
+            ["d50", "d52"],
+        )
+        return True
 
     def finish_capture_state(self, did: str, identifier: int) -> None:
         """Discard fragments when Save completes, times out or is cancelled."""
@@ -2100,7 +2122,7 @@ class LeproCoordinator:
         )
         cached.update(state)
         if supports_effect_capture(self.devices.get(did, {})):
-            self._update_capture_report(did, state, cached, identifier)
+            self._update_capture_report(did, state, identifier)
         if not hasattr(self, "_fresh"):
             self._fresh = set()
         if DP_ONLINE in state:
@@ -2127,14 +2149,13 @@ class LeproCoordinator:
         self,
         did: str,
         report: dict[str, Any],
-        cached: dict[str, Any],
         identifier: int | None,
     ) -> None:
         """Remember brightness only when it can be tied to the current pattern."""
         if (
-            not state_is_on(cached)
-            or cached.get(DP_WORK_MODE) != WORK_MODE_SCENE
-            or cached.get(DP_ONLINE) == 0
+            report.get("d1") == 0
+            or (DP_WORK_MODE in report and report[DP_WORK_MODE] != WORK_MODE_SCENE)
+            or report.get(DP_ONLINE) == 0
         ):
             self.capture_reports.pop(did, None)
             for (device_id, _), fields in self._capture_queries.items():
