@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sys
@@ -145,7 +146,10 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state(scene_topic):
     coordinator._state_query_retries = 0
     coordinator.listeners = set()
     coordinator.hass = types.SimpleNamespace(
-        loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
+        loop=types.SimpleNamespace(
+            call_soon_threadsafe=lambda fn, *args: fn(*args),
+            call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+        )
     )
 
     # Reproduce #99: the other bulbs answer only our optional scene query.
@@ -186,6 +190,78 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state(scene_topic):
         assert coordinator.states[did]["d1"] == 0
         assert json.loads(broker.publishes[-1][1])["d"] == ["d6"]
     assert coordinator._devices_missing_initial_state() == set()
+
+
+def test_bc1_power_probes_continue_every_40_seconds_and_stop_on_off_report():
+    module = _load_client_module()
+    scheduled = []
+
+    def later(delay, callback, *args):
+        handle = types.SimpleNamespace(
+            delay=delay, callback=callback, args=args, cancelled=False
+        )
+        handle.cancel = lambda: setattr(handle, "cancelled", True)
+        scheduled.append(handle)
+        return handle
+
+    co = module.LeproCoordinator(
+        types.SimpleNamespace(loop=types.SimpleNamespace(call_later=later)),
+        None,
+        api=types.SimpleNamespace(),
+    )
+    broker = co.client = RecordingMqttClient()
+    co.devices = {
+        "1": {"series": "BC1", "type": 1},
+        "2": {"series": "BC1", "type": 1},
+        "3": {"series": "S1-5", "type": 1},
+    }
+    co.states = {"1": {"online": 1, "d1": 0}}
+    co._fresh = {"1"}
+    co.connected = True
+    co._retry_missing_state(broker, 2)
+    assert scheduled[-1].delay == 40
+    broker.publishes.clear()
+    for _ in range(3):
+        handle = scheduled[-1]
+        handle.callback(*handle.args)
+        assert scheduled[-1].delay == 40
+    assert broker.publishes == [("le/2/prp/dsr/app/get", '{"d":["d1"]}', 0)] * 3
+    co._apply_report("2", {"online": 1, "d1": 0})
+    # An unanswered S1 must not keep BC1 probes publishing.
+    handle = scheduled[-1]
+    before = len(scheduled)
+    handle.callback(*handle.args)
+    assert len(scheduled) == before
+    assert len(broker.publishes) == 4  # Includes the deferred d6 query.
+    assert co.states["2"]["d1"] == 0
+
+
+@pytest.mark.parametrize("inactive", ["disconnect", "stopping", "old_client"])
+def test_bc1_power_timer_ignores_inactive_connections(inactive):
+    module = _load_client_module()
+    co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    broker = co.client = RecordingMqttClient()
+    co.devices = {"1": {"series": "BC1", "type": 1}}
+    co.connected = inactive != "disconnect"
+    co._stopping = inactive == "stopping"
+    if inactive == "old_client":
+        co.client = RecordingMqttClient()
+    current_timer = co._initial_state_timer = object()
+    co._retry_bc1_power(broker)
+    assert not broker.publishes
+    assert co._initial_state_timer is current_timer
+
+
+def test_bc1_power_timer_is_cancelled_when_transport_stops():
+    module = _load_client_module()
+    co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    cancelled = []
+    co._initial_state_timer = types.SimpleNamespace(
+        cancel=lambda: cancelled.append(True)
+    )
+    asyncio.run(co._stop_transport())
+    assert cancelled == [True]
+    assert co._initial_state_timer is None
 
 
 def test_bc1_scene_only_connectivity_keeps_periodic_power_recovery_running():
