@@ -1680,14 +1680,17 @@ class LeproCoordinator:
     def _on_message(
         self, _client: mqtt.Client, _userdata: Any, message: mqtt.MQTTMessage
     ) -> None:
+        self._log_mqtt_receive(message, "arrived")
         if self._stopping or (
             getattr(self, "client", None) is not None and _client is not self.client
         ):
+            self._log_mqtt_receive(message, "inactive_connection")
             return
         try:
             parts = message.topic.split("/")
             payload = json.loads(message.payload.decode())
             if not isinstance(payload, dict):
+                self._log_mqtt_receive(message, "envelope_not_object")
                 _LOGGER.debug("Lepro MQTT message ignored: envelope_not_object")
                 return
             secret = getattr(getattr(self, "api", None), "secret", None)
@@ -1702,9 +1705,14 @@ class LeproCoordinator:
                     )
                 return
             if len(parts) < 4 or parts[0] != "le" or parts[2] != "prp":
+                self._log_mqtt_receive(message, "unexpected_topic")
                 return
             did = parts[1]
-            if did not in self.devices or message.topic not in subscription_topics(did):
+            if did not in self.devices:
+                self._log_mqtt_receive(message, "unknown_device")
+                return
+            if message.topic not in subscription_topics(did):
+                self._log_mqtt_receive(message, "unexpected_topic")
                 return
             topic_kind = "/".join(
                 parts[3:]
@@ -1713,6 +1721,9 @@ class LeproCoordinator:
             # APK MqttConnectionPool dispatches d-bearing messages as state,
             # regardless of c. Only c-only envelopes are command responses.
             if "d" not in payload:
+                self._log_mqtt_receive(
+                    message, "command_response" if "c" in payload else "missing_state"
+                )
                 if "c" in payload:
                     self.hass.loop.call_soon_threadsafe(
                         self._dispatch_mqtt,
@@ -1725,6 +1736,7 @@ class LeproCoordinator:
                 return
             state = payload["d"]
         except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+            self._log_mqtt_receive(message, "invalid_json_or_topic")
             _LOGGER.debug("Lepro MQTT message ignored: invalid_json_or_topic")
             return
         if isinstance(state, dict):
@@ -1788,11 +1800,33 @@ class LeproCoordinator:
                 device_index(getattr(self, "devices", {}), did),
             )
 
+    def _log_mqtt_receive(self, message: mqtt.MQTTMessage, outcome: str) -> None:
+        """Identify receive-stage outcomes without printing untrusted wire values."""
+        topic = getattr(message, "topic", None)
+        parts = topic.split("/") if isinstance(topic, str) else []
+        did = parts[1] if len(parts) >= 2 and parts[0] == "le" else None
+        suffix = "/".join(parts[3:]) if len(parts) >= 4 else ""
+        kind = (
+            suffix
+            if len(parts) >= 4
+            and parts[2] == "prp"
+            and suffix in {"rpt", "getr", "setr", "dsr/app/getr"}
+            else "other"
+        )
+        _LOGGER.debug(
+            "Lepro MQTT receive: device=%s topic_kind=%s outcome=%s",
+            device_index(getattr(self, "devices", {}), did),
+            kind,
+            outcome,
+        )
+
     def _dispatch_mqtt(
         self, client: mqtt.Client, handler: Callable, *args: Any
     ) -> None:
         if not self._stopping and client is getattr(self, "client", None):
             handler(*args)
+        else:
+            _LOGGER.debug("Lepro MQTT dispatch discarded: inactive_connection")
 
     def _account_action(self, action: Any) -> None:
         if self._stopping:

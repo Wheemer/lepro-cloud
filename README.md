@@ -61,7 +61,7 @@ The bundled catalog contains 70 product entries and is supplemented by Lepro's o
 
 ## Installation
 
-[![Open Lepro Cloud in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Wheemer&repository=lepro-cloud&category=integration)
+[![Open Lepro Cloud in Marketplace](assets/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Wheemer&repository=lepro-cloud&category=integration)
 
 ### Marketplace
 
