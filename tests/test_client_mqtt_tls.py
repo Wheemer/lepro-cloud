@@ -155,7 +155,11 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state():
     }
     for did in ("3", "4"):
         assert not coordinator.device_available(did)
-        assert (f"le/{did}/prp/dsr/app/get", '{"d":["d1"]}', 0) in broker.publishes
+        assert (
+            f"le/{did}/prp/dsr/app/get",
+            '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
+            0,
+        ) in broker.publishes
         coordinator._on_message(
             broker,
             None,
@@ -167,7 +171,7 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state():
         assert coordinator.states[did]["d1"] == 0
 
 
-@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("series", ["S1-5", "S1-30", "BC1"])
 def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     client_module = _load_client_module()
     mqtt_client = RecordingMqttClient()
@@ -203,9 +207,19 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     assert qos == 0
     request = json.loads(payload)
     assert isinstance(request["id"], int)
-    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-    assert json.loads(mqtt_client.publishes[1][1])["d"] == ["d53"]
-    assert mqtt_client.publishes[2] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
+    assert request["d"] == (
+        ["online", "d1", "d2", "d3", "d4", "d5"]
+        if series == "BC1"
+        else ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
+    )
+    if series != "BC1":
+        assert json.loads(mqtt_client.publishes[1][1])["d"] == ["d53"]
+    expected_probe = (
+        '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}'
+        if series == "BC1"
+        else '{"d":["d1"]}'
+    )
+    assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
 
     coordinator._on_message(
         mqtt_client,
@@ -215,7 +229,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     assert not coordinator.device_available("123")
     coordinator._state_query_retries = 0
     coordinator._retry_missing_state(mqtt_client, 1)
-    assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
+    assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
 
     # A power reply to the read-only probe makes the light available.
     assert not coordinator.device_available("123")

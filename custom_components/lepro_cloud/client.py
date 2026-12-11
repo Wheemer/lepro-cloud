@@ -1545,7 +1545,10 @@ class LeproCoordinator:
                     self._set_transport_state, client, False
                 )
                 self._request_refresh()
-            elif is_light(device) and product_series(device).startswith("S1-"):
+            elif is_light(device) and (
+                product_series(device) == "BC1"
+                or product_series(device).startswith("S1-")
+            ):
                 self._probe_online(did)
         secret = getattr(getattr(self, "api", None), "secret", None)
         if secret:
@@ -1955,7 +1958,12 @@ class LeproCoordinator:
     def _probe_online(self, did: str) -> None:
         """Ask an unresponsive light for power/online state using the APK probe."""
         try:
-            result = self.client.publish(topic_online_probe(did), '{"d":["d1"]}', qos=0)
+            datapoints = ["d1"]
+            if product_series(self.devices.get(did, {})) == "BC1":
+                # APK MqttConnectionPool.searchDevice / getAllMqttRGBICDpStateJson.
+                datapoints = ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
+            payload = json.dumps({"d": datapoints}, separators=(",", ":"))
+            result = self.client.publish(topic_online_probe(did), payload, qos=0)
         except Exception as err:  # noqa: BLE001 - foreign messages can contain secrets
             log_failure(_LOGGER, logging.DEBUG, "Lepro online probe failed", err)
             return
