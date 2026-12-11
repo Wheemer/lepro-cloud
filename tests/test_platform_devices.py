@@ -165,6 +165,7 @@ class FakeCoordinator:
             "legacy-1": {"did": "legacy-1", "name": "Unknown"},
         }
         self.states: dict[str, dict[str, Any]] = {}
+        self.capture_reports: dict[str, tuple[str, int]] = {}
         self.effect_types: dict[str, str] = {}
         self.connected = True
         self.commands: list[tuple[str, dict[str, Any]]] = []
@@ -175,6 +176,9 @@ class FakeCoordinator:
 
     def command(self, did: str, values: dict[str, Any]) -> None:
         self.commands.append((did, values))
+
+    def request_capture_state(self, did: str) -> int | None:
+        return None
 
     def listen(self, listener: Callable[[str], None]) -> Callable[[], None]:
         self.listeners.append(listener)

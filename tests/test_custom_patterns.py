@@ -8,6 +8,7 @@ no Home Assistant instance, vendor account or device.
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import types
 from typing import Any
@@ -549,6 +550,7 @@ def test_s1_captures_replays_and_deletes_a_home_assistant_effect(series):
         "d50": pattern,
         "d52": 537,
     }
+    coordinator.capture_reports["eaves"] = (pattern, 537)
     entity = light.LeproCloudLight(coordinator, "eaves", coordinator.devices["eaves"])
     entity.hass = FakeHass()
     asyncio.run(entity.async_added_to_hass())
@@ -584,6 +586,88 @@ def test_s1_capture_requires_a_complete_active_effect(state):
     assert coordinator.commands == []
 
 
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize(
+    ("had_previous_effect", "reply_kind"),
+    [
+        (False, "split"),
+        (True, "full"),
+        (True, "reverse"),
+        (True, "unrelated"),
+        (True, "unidentified"),
+    ],
+)
+def test_s1_refreshes_capture_without_reusing_stale_brightness(
+    series, had_previous_effect, reply_kind, monkeypatch
+):
+    light = _load_module("light")
+    client = _load_module("client")
+    coordinator = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    did = "123"
+    device = {"type": 1, "series": series}
+    coordinator.devices[did] = device
+    coordinator.connected = True
+    coordinator.custom_effects = FakeCustomEffects()
+    previous = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    current = previous.replace("FF0000", "EE0000", 1)
+    initial = {"online": 1, "d1": 1, "d2": 2, "d50": previous}
+    if had_previous_effect:
+        initial["d52"] = 537
+    coordinator._apply_report(did, initial)
+    coordinator._apply_report(did, {"d50": current})
+    queries = []
+
+    def publish(topic, payload, *, qos):
+        data = json.loads(payload)
+        if data["d"] == ["d53"]:
+            return
+        queries.append((topic, data["d"], qos))
+        identifier = data["id"]
+        loop = asyncio.get_running_loop()
+
+        def reply(fields, query_id):
+            message = types.SimpleNamespace(
+                topic=f"le/{did}/prp/getr",
+                payload=json.dumps({"id": query_id, "d": fields}).encode(),
+            )
+            coordinator._on_message(coordinator.client, None, message)
+
+        # An older query's brightness arrives before the reply to Save.
+        loop.call_soon(reply, {"d52": 537}, identifier + 1)
+        if reply_kind == "full":
+            loop.call_soon(reply, {"d50": current, "d52": 643}, None)
+        elif reply_kind == "reverse":
+            loop.call_soon(reply, {"d52": 643}, identifier)
+            loop.call_soon(reply, {"d50": current}, identifier)
+        else:
+            loop.call_soon(reply, {"d50": current}, identifier)
+            reply_id = {"split": identifier, "unrelated": identifier + 1}.get(
+                reply_kind
+            )
+            loop.call_soon(reply, {"d52": 643}, reply_id)
+
+    coordinator.client = types.SimpleNamespace(publish=publish)
+    monkeypatch.setattr(light, "CAPTURE_REFRESH_TIMEOUT", 0.1)
+    entity = light.LeproCloudLight(coordinator, did, device)
+
+    async def save():
+        coordinator.hass = types.SimpleNamespace(loop=asyncio.get_running_loop())
+        await entity.async_save_current_effect("Evening")
+
+    if reply_kind in {"full", "split", "reverse"}:
+        asyncio.run(save())
+        assert coordinator.custom_effects.effects(did) == {"Evening": (current, 643)}
+    else:
+        with pytest.raises(ServiceValidationError, match="complete effect"):
+            asyncio.run(save())
+        assert coordinator.custom_effects.effects(did) == {}
+    assert queries == [
+        (f"le/{did}/prp/get", ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"], 0)
+    ]
+    assert not coordinator.listeners
+    assert not coordinator._capture_queries
+
+
 def test_s1_device_page_name_and_button_capture_only_the_target():
     store, _ = _load_custom_effects(None)
     asyncio.run(store.async_load())
@@ -602,6 +686,7 @@ def test_s1_device_page_name_and_button_capture_only_the_target():
         "d50": pattern,
         "d52": 537,
     }
+    coordinator.capture_reports["two"] = (pattern, 537)
     entry = types.SimpleNamespace(runtime_data=coordinator)
     names, buttons = [], []
     asyncio.run(_load_module("text").async_setup_entry(None, entry, names.extend))
