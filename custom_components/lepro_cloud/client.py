@@ -1964,17 +1964,27 @@ class LeproCoordinator:
                 and self.client
                 and device
                 and is_light(device)
-                and not self.device_available(did)
+                and (
+                    not self.device_available(did)
+                    or (
+                        product_series(device) == "BC1"
+                        and "d1" not in self.states.get(did, {})
+                    )
+                )
             ):
                 self._probe_online(did)
 
     def _probe_online(self, did: str) -> None:
-        """Ask an unresponsive light for power/online state using the APK probe."""
+        """Use the APK's power probe and BC1's full recovery request."""
+        self._publish_online_probe(did, ["d1"])
+        if product_series(self.devices.get(did, {})) == "BC1":
+            self._publish_online_probe(
+                did, ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
+            )
+
+    def _publish_online_probe(self, did: str, datapoints: list[str]) -> None:
+        """Queue one independent read-only request without exposing its topic."""
         try:
-            datapoints = ["d1"]
-            if product_series(self.devices.get(did, {})) == "BC1":
-                # APK MqttConnectionPool.searchDevice / getAllMqttRGBICDpStateJson.
-                datapoints = ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
             payload = json.dumps({"d": datapoints}, separators=(",", ":"))
             result = self.client.publish(topic_online_probe(did), payload, qos=0)
         except Exception as err:  # noqa: BLE001 - foreign messages can contain secrets
@@ -1984,7 +1994,9 @@ class LeproCoordinator:
             _LOGGER.debug("Lepro online probe rejected: code=%s", safe_code(result.rc))
         else:
             _LOGGER.debug(
-                "Lepro online probe queued: device=%s", device_index(self.devices, did)
+                "Lepro online probe queued: device=%s datapoints=%s",
+                device_index(self.devices, did),
+                state_fields(datapoints),
             )
 
     def _schedule_command_timeout(self, identifier: int) -> None:
