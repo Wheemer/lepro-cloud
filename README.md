@@ -6,13 +6,13 @@
 
 ### Bring your Lepro Wi-Fi lighting and smart plugs into Home Assistant
 
-[![HACS Default](https://img.shields.io/badge/HACS-DEFAULT-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.hacs.xyz/)
+[![Marketplace Default](https://img.shields.io/badge/MARKETPLACE-DEFAULT-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Wheemer&repository=lepro-cloud&category=integration)
 [![Home Assistant 2026.4+](https://img.shields.io/badge/HOME%20ASSISTANT-2026.4%2B-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/)
 [![Latest release](https://img.shields.io/github/v/release/Wheemer/lepro-cloud?style=for-the-badge&logo=github&logoColor=white&label=RELEASE&labelColor=555555&color=22C55E)](https://github.com/Wheemer/lepro-cloud/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Wheemer/lepro-cloud/total?style=for-the-badge&logo=github&logoColor=white&label=DOWNLOADS&labelColor=555555&color=8A2BE2)](https://github.com/Wheemer/lepro-cloud/releases)
 [![MIT License](https://img.shields.io/badge/LICENSE-MIT-22C55E?style=for-the-badge&labelColor=555555)](LICENSE)
 
-**Available in the default HACS catalog.**
+**Available in the default Home Assistant Marketplace catalog.**
 
 </div>
 
@@ -61,16 +61,16 @@ The bundled catalog contains 70 product entries and is supplemented by Lepro's o
 
 ## Installation
 
-[![Open Lepro Cloud in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Wheemer&repository=lepro-cloud&category=integration)
+[![Open Lepro Cloud in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Wheemer&repository=lepro-cloud&category=integration)
 
-### HACS
+### Marketplace
 
-1. Open **HACS** and search for **Lepro Cloud**.
+1. Open **Settings → Marketplace** and search for **Lepro Cloud**.
 2. Download the integration.
 3. Restart Home Assistant.
 4. Follow the account setup below.
 
-Requires **Home Assistant 2026.4.0 or newer**.
+Requires **Home Assistant 2026.4.0 or newer**. On versions before 2026.11, install through HACS.
 
 ### Manual installation
 
@@ -222,9 +222,9 @@ P1 plug settings and STV1 backlight settings appear as additional configuration 
 
 ## Updating
 
-Open the Lepro Cloud repository in HACS to install an available update, then restart Home Assistant.
+Open the Lepro Cloud repository in Marketplace to install an available update, then restart Home Assistant.
 
-If a published release has not appeared yet, choose **Update information** from the repository's menu in HACS. The update should then appear.
+If a published release has not appeared yet, choose **Update information** from the repository's menu in Marketplace. The update should then appear.
 
 ## Troubleshooting
 
