@@ -1060,7 +1060,12 @@ class LeproCoordinator:
         if self.client is None or not self.connected or self._stopping:
             return
         for did, device in self.devices.items():
-            if is_light(device) and not self.device_available(did):
+            missing_power = product_series(
+                device
+            ) == "BC1" and "d1" not in self.states.get(did, {})
+            if is_light(device) and (not self.device_available(did) or missing_power):
+                if missing_power:
+                    self._query_device(did)
                 self._probe_online(did)
 
     async def _load_device_scenes(self) -> None:
@@ -1601,7 +1606,7 @@ class LeproCoordinator:
         if self._stopping or client is not self.client or not self.connected:
             return
         self._initial_state_timer = None
-        missing = self.devices.keys() - self._fresh
+        missing = self._devices_missing_initial_state()
         if not missing:
             return
         self._state_query_retries += 1
@@ -1630,8 +1635,10 @@ class LeproCoordinator:
             self._fresh = set()
             self.capture_reports.clear()
             self._capture_queries.clear()
-            for state in self.states.values():
+            for did, state in self.states.items():
                 state.pop(DP_ONLINE, None)
+                if product_series(self.devices.get(did, {})) == "BC1":
+                    state.pop("d1", None)
             if self.devices:
                 self._initial_state_timer = self.hass.loop.call_later(
                     REQUEST_TIMEOUT, self._retry_missing_state, client, 1
@@ -1729,7 +1736,7 @@ class LeproCoordinator:
                     clean,
                     get_response=parts[-1] == "getr"
                     and did.isdigit()
-                    and clean.keys() not in ({"d6"}, {"d53"}),
+                    and clean.keys() != {"d53"},
                 )
                 if filtered:
                     self.hass.loop.call_soon_threadsafe(
@@ -1866,6 +1873,12 @@ class LeproCoordinator:
             if result is None or result.rc == mqtt.MQTT_ERR_SUCCESS:
                 for datapoint in datapoints:
                     if datapoint in optional:
+                        if (
+                            datapoint == "d6"
+                            and product_series(self.devices[did]) == "BC1"
+                            and "d1" not in self.states.get(did, {})
+                        ):
+                            continue
                         self._publish_optional_state_query(client, did, datapoint)
         except Exception as err:  # noqa: BLE001 - never expose broker/library exception text
             log_failure(
@@ -2007,6 +2020,11 @@ class LeproCoordinator:
         if self._stopping:
             return
         cached = self.states.setdefault(did, {})
+        first_bc1_power = (
+            product_series(self.devices.get(did, {})) == "BC1"
+            and "d1" in state
+            and "d1" not in cached
+        )
         cached.update(state)
         if supports_effect_capture(self.devices.get(did, {})):
             self._update_capture_report(did, state, cached, identifier)
@@ -2015,9 +2033,22 @@ class LeproCoordinator:
         if DP_ONLINE in state:
             self._fresh.add(did)
         self._accepted_reports = getattr(self, "_accepted_reports", 0) + 1
-        if self.devices.keys() <= self._fresh:
+        if not self._devices_missing_initial_state():
             self._cancel_initial_state_retry()
         self._notify(did)
+        if first_bc1_power and self.client and self.connected:
+            self._publish_optional_state_query(self.client, did, "d6")
+
+    def _devices_missing_initial_state(self) -> set[str]:
+        """Keep querying BC1 power even after a scene reply proves connectivity."""
+        return {
+            did
+            for did, device in self.devices.items()
+            if did not in self._fresh
+            or (
+                product_series(device) == "BC1" and "d1" not in self.states.get(did, {})
+            )
+        }
 
     def _update_capture_report(
         self,

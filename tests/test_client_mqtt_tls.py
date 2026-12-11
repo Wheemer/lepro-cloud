@@ -131,12 +131,13 @@ def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection() -> Non
     coordinator.tmp.cleanup()
 
 
-def test_bc1_startup_retry_probes_only_bulbs_without_state():
+@pytest.mark.parametrize("scene_topic", ["getr", "rpt"])
+def test_bc1_startup_retry_probes_only_bulbs_without_state(scene_topic):
     module = _load_client_module()
     coordinator = module.LeproCoordinator.__new__(module.LeproCoordinator)
     broker = coordinator.client = RecordingMqttClient()
     coordinator.devices = {str(i): {"series": "BC1", "type": 1} for i in range(1, 5)}
-    coordinator.states = {"1": {"online": 1}, "2": {"online": 1}}
+    coordinator.states = {"1": {"online": 1, "d1": 0}, "2": {"online": 1, "d1": 0}}
     coordinator._fresh = {"1", "2"}
     coordinator._stopping = False
     coordinator.connected = True
@@ -146,15 +147,27 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state():
         loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
     )
 
+    # Reproduce #99: the other bulbs answer only our optional scene query.
+    for did in ("3", "4"):
+        coordinator._on_message(
+            broker,
+            None,
+            types.SimpleNamespace(
+                topic=f"le/{did}/prp/{scene_topic}", payload=b'{"d":{"d6":"scene"}}'
+            ),
+        )
+        assert coordinator.device_available(did) == (scene_topic == "getr")
+        assert "d1" not in coordinator.states[did]
+    assert coordinator._devices_missing_initial_state() == {"3", "4"}
     coordinator._retry_missing_state(broker, 2)
-    assert len(broker.publishes) == 6
+    assert len(broker.publishes) == 4
     assert {topic for topic, _, _ in broker.publishes} == {
         f"le/{did}/prp/{suffix}"
         for did in ("3", "4")
         for suffix in ("get", "dsr/app/get")
     }
     for did in ("3", "4"):
-        assert not coordinator.device_available(did)
+        assert coordinator.device_available(did) == (scene_topic == "getr")
         assert (
             f"le/{did}/prp/dsr/app/get",
             '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
@@ -169,6 +182,50 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state():
         )
         assert coordinator.device_available(did)
         assert coordinator.states[did]["d1"] == 0
+        assert json.loads(broker.publishes[-1][1])["d"] == ["d6"]
+    assert coordinator._devices_missing_initial_state() == set()
+
+
+def test_bc1_scene_only_connectivity_keeps_periodic_power_recovery_running():
+    module = _load_client_module()
+    coordinator = module.LeproCoordinator(
+        types.SimpleNamespace(
+            loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
+        ),
+        None,
+        api=types.SimpleNamespace(),
+    )
+    coordinator.devices = {"123": {"series": "BC1", "type": 1}}
+    coordinator.client = RecordingMqttClient()
+    coordinator.connected = True
+    coordinator._on_message(
+        coordinator.client,
+        None,
+        types.SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d6":"scene"}}'),
+    )
+    assert coordinator.device_available("123")
+    assert module.infer_report({"d6": "scene"}, get_response=True) == {
+        "d6": "scene",
+        "online": 1,
+    }
+    coordinator._probe_unavailable_lights()
+    assert json.loads(coordinator.client.publishes[0][1])["d"] == [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+    ]
+    assert coordinator.client.publishes[-1][0] == "le/123/prp/dsr/app/get"
+    coordinator._on_message(
+        coordinator.client,
+        None,
+        types.SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d1":0}}'),
+    )
+    before = len(coordinator.client.publishes)
+    coordinator._probe_unavailable_lights()
+    assert len(coordinator.client.publishes) == before
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30", "BC1"])
@@ -201,7 +258,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == 3
+    assert len(mqtt_client.publishes) == (2 if series == "BC1" else 3)
     topic, payload, qos = mqtt_client.publishes[0]
     assert topic == "le/123/prp/get"
     assert qos == 0
