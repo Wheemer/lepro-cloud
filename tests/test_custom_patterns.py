@@ -11,6 +11,7 @@ import asyncio
 import json
 import sys
 import types
+from itertools import permutations
 from typing import Any
 
 import pytest
@@ -619,7 +620,7 @@ def test_s1_refreshes_capture_without_reusing_stale_brightness(
 
     def publish(topic, payload, *, qos):
         data = json.loads(payload)
-        if data["d"] == ["d53"]:
+        if data["d"] in (["d53"], ["d50", "d52"]):
             return
         queries.append((topic, data["d"], qos))
         identifier = data["id"]
@@ -666,6 +667,130 @@ def test_s1_refreshes_capture_without_reusing_stale_brightness(
     ]
     assert not coordinator.listeners
     assert not coordinator._capture_queries
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("status_fails", [False, True])
+@pytest.mark.parametrize("response", ["complete", "split", "missing_brightness"])
+def test_s1_targeted_capture_pair_without_cached_brightness(
+    series, status_fails, response, monkeypatch
+):
+    client = _load_module("client")
+    light = _load_module("light")
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.connected = True
+    co.devices = {"123": {"type": 1, "series": series}}
+    co.custom_effects = FakeCustomEffects()
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    co.states["123"] = {"online": 1, "d1": 1, "d2": 0, "d50": pattern, "d52": 537}
+    co._fresh.add("123")
+    published = []
+
+    def publish(topic, payload, *, qos):
+        data = json.loads(payload)
+        published.append((topic, data, qos))
+        if topic == "le/123/prp/get":
+            return types.SimpleNamespace(rc=1 if status_fails else 0)
+
+        def reply(fields):
+            co._on_message(
+                co.client,
+                None,
+                types.SimpleNamespace(
+                    topic="le/123/prp/dsr/app/getr",
+                    payload=json.dumps({"d": fields}).encode(),
+                ),
+            )
+
+        loop = asyncio.get_running_loop()
+        if response == "complete":
+            loop.call_soon(reply, {"d50": pattern, "d52": 643})
+        else:
+            loop.call_soon(reply, {"d50": pattern})
+            if response == "split":
+                loop.call_soon(reply, {"d52": 643})
+        # The targeted pair may arrive before the current work mode.
+        loop.call_soon(reply, {"d2": 2})
+        return types.SimpleNamespace(rc=0)
+
+    co.client = types.SimpleNamespace(publish=publish)
+    monkeypatch.setattr(light, "CAPTURE_REFRESH_TIMEOUT", 0.02)
+    entity = light.LeproCloudLight(co, "123", co.devices["123"])
+
+    async def save():
+        co.hass = types.SimpleNamespace(loop=asyncio.get_running_loop())
+        await entity.async_save_current_effect("Evening")
+
+    if response == "complete":
+        asyncio.run(save())
+        assert co.custom_effects.effects("123") == {"Evening": (pattern, 643)}
+    else:
+        with pytest.raises(ServiceValidationError, match="complete effect"):
+            asyncio.run(save())
+        assert co.custom_effects.effects("123") == {}
+    assert ("le/123/prp/dsr/app/get", {"d": ["d50", "d52"]}, 0) in published
+    assert all(topic.endswith("/get") for topic, _, _ in published)
+    assert not co.listeners
+    assert not co._capture_queries
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("order", list(permutations(range(4))))
+def test_s1_capture_preserves_correlated_split_reports_before_power_and_mode(
+    series, order
+):
+    client = _load_module("client")
+    light = _load_module("light")
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.connected = True
+    did = "123"
+    device = {"type": 1, "series": series}
+    co.devices[did] = device
+    co.custom_effects = FakeCustomEffects()
+    co._capture_queries[did, 7] = {}
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    reports = [
+        {"online": 1, "d1": 1},
+        {"d2": 2},
+        {"d50": pattern},
+        {"d52": 643},
+    ]
+    for index in order:
+        co._apply_report(did, reports[index], 7)
+    entity = light.LeproCloudLight(co, did, device)
+    asyncio.run(entity.async_save_current_effect("Evening"))
+    assert co.custom_effects.effects(did) == {"Evening": (pattern, 643)}
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_s1_capture_keeps_untagged_complete_pair_until_power_and_mode_arrive(
+    series, order
+):
+    client = _load_module("client")
+    light = _load_module("light")
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.connected = True
+    did = "123"
+    device = {"type": 1, "series": series}
+    co.devices[did] = device
+    co.custom_effects = FakeCustomEffects()
+    # A previously known white mode must not discard a new coherent pair.
+    co.states[did] = {"d2": 0}
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    reports = [
+        {"online": 1, "d1": 1},
+        {"d2": 2},
+        {"d50": pattern, "d52": 643},
+    ]
+    for index in order:
+        co._apply_report(did, reports[index])
+    entity = light.LeproCloudLight(co, did, device)
+    asyncio.run(entity.async_save_current_effect("Evening"))
+    assert co.custom_effects.effects(did) == {"Evening": (pattern, 643)}
+    co._apply_report(did, {"d2": 0})
+    co._apply_report(did, {"d2": 2})
+    assert light._current_capture(co, did) is None
 
 
 def test_s1_device_page_name_and_button_capture_only_the_target():
