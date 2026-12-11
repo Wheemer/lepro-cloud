@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import threading
 import types
@@ -364,6 +365,68 @@ def test_full_status_reply_marks_device_online_when_online_is_omitted() -> None:
     coordinator._on_message(None, None, message)
 
     assert coordinator.states["light-1"]["online"] == 1
+
+
+@pytest.mark.parametrize(
+    ("topic", "payload", "expected"),
+    [
+        ("le/123/prp/getr", b'{"d":{"d1":0}}', "effective_online=1"),
+        ("le/123/prp/getr", b'{"d":{"d1":"PRIVATE"}}', "report rejected"),
+        ("le/123/prp/getr", b'{"d":["PRIVATE"]}', "state_not_object"),
+        ("le/123/prp/getr", b'{"PRIVATE":1}', "outcome=missing_state"),
+        ("le/123/prp/getr", b'{"c":0}', "outcome=command_response"),
+        ("le/123/prp/getr", b'["PRIVATE"]', "outcome=envelope_not_object"),
+        ("le/123/prp/getr", b"PRIVATE", "outcome=invalid_json_or_topic"),
+        ("le/PRIVATE/prp/getr", b'{"d":{"d1":0}}', "outcome=unknown_device"),
+        ("le/123/prp/PRIVATE", b'{"d":{"d1":0}}', "outcome=unexpected_topic"),
+    ],
+)
+def test_receive_diagnostics_distinguish_arrival_and_rejection_without_secrets(
+    topic, payload, expected, caplog
+):
+    module = _load_client_module()
+    co = module.LeproCoordinator(
+        types.SimpleNamespace(
+            loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
+        ),
+        None,
+        api=types.SimpleNamespace(secret="ACCOUNT_PRIVATE"),
+    )
+    co.devices = {"123": {"series": "BC1", "type": 1}}
+    co.client = RecordingMqttClient()
+    co.connected = True
+    with caplog.at_level(logging.DEBUG):
+        co._on_message(
+            co.client, None, types.SimpleNamespace(topic=topic, payload=payload)
+        )
+    assert "outcome=arrived" in caplog.text
+    assert expected in caplog.text
+    assert "PRIVATE" not in caplog.text
+    assert topic not in caplog.text
+    if expected == "effective_online=1":
+        assert co.states["123"]["d1"] == 0
+        assert co.device_available("123")
+    else:
+        assert not co.states
+    assert all("/set" not in path for path, _, _ in co.client.publishes)
+
+
+def test_stale_receive_and_dispatch_are_visible_without_applying_state(caplog):
+    module = _load_client_module()
+    co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.devices = {"123": {"series": "BC1", "type": 1}}
+    co.client = RecordingMqttClient()
+    old_client = object()
+    with caplog.at_level(logging.DEBUG):
+        co._on_message(
+            old_client,
+            None,
+            types.SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d1":0}}'),
+        )
+        co._dispatch_mqtt(old_client, co._apply_report, "123", {"d1": 0})
+    assert "outcome=inactive_connection" in caplog.text
+    assert "dispatch discarded: inactive_connection" in caplog.text
+    assert not co.states
 
 
 def test_unknown_device_and_topic_are_ignored() -> None:
