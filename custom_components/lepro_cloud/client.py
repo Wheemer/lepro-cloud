@@ -1625,6 +1625,33 @@ class LeproCoordinator:
             self._initial_state_timer = self.hass.loop.call_later(
                 REQUEST_TIMEOUT, self._retry_missing_state, client, attempt + 1
             )
+        elif any(
+            product_series(self.devices[did]) == "BC1"
+            and "d1" not in self.states.get(did, {})
+            for did in missing
+        ):
+            self._initial_state_timer = self.hass.loop.call_later(
+                40, self._retry_bc1_power, client
+            )
+
+    def _retry_bc1_power(self, client: mqtt.Client) -> None:
+        """Continue the APK's 40-second power probe until BC1 reports d1."""
+        if self._stopping or client is not self.client or not self.connected:
+            return
+        self._initial_state_timer = None
+        missing = [
+            did
+            for did, device in self.devices.items()
+            if product_series(device) == "BC1" and "d1" not in self.states.get(did, {})
+        ]
+        if not missing:
+            return
+        _LOGGER.debug("Retrying Lepro BC1 power probes: devices=%s", len(missing))
+        for did in missing:
+            self._publish_online_probe(did, ["d1"])
+        self._initial_state_timer = self.hass.loop.call_later(
+            40, self._retry_bc1_power, client
+        )
 
     def _set_transport_state(self, client: mqtt.Client, connected: bool) -> None:
         """Serialize connection state and freshness with HA entity reads."""
