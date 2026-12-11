@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -80,6 +81,88 @@ _LOGGER = logging.getLogger(__name__)
 
 ATTR_LED_COUNT = "led_count"
 ATTR_CUSTOM_EFFECTS = "custom_effects"
+CAPTURE_REFRESH_TIMEOUT = 5
+
+
+def _current_capture(coordinator: LeproCoordinator, did: str) -> tuple[str, int] | None:
+    state = coordinator.states.get(did, {})
+    if (
+        not coordinator.device_available(did)
+        or not state_is_on(state)
+        or parse_wire_integer(state.get(DP_WORK_MODE)) != WORK_MODE_SCENE
+    ):
+        return None
+    pattern, level = coordinator.capture_reports.get(did, ("", 0))
+    # Capture the native frame without applying the E1 editor grammar.
+    if re.fullmatch(r"N01:P[0-9][A-Za-z0-9]{8,8189};", pattern) and 1 <= level <= 1000:
+        return pattern, level
+    return None
+
+
+async def async_capture_current_effect(
+    coordinator: LeproCoordinator, did: str, device: dict[str, Any], name: str
+) -> None:
+    """Store the active S1 pattern for the entity action and device-page button."""
+    if not supports_effect_capture(device):
+        raise ServiceValidationError("Saving the current effect requires an S1 strip")
+    capture = _current_capture(coordinator, did)
+    if capture is None:
+        updated = asyncio.Event()
+
+        def on_report(device_id: str) -> None:
+            if device_id == did:
+                updated.set()
+
+        remove_listener = coordinator.listen(on_report)
+        identifier = None
+        try:
+            identifier = coordinator.request_capture_state(did)
+            if identifier is not None:
+                async with asyncio.timeout(CAPTURE_REFRESH_TIMEOUT):
+                    while (capture := _current_capture(coordinator, did)) is None:
+                        await updated.wait()
+                        updated.clear()
+        except TimeoutError:
+            pass
+        finally:
+            if identifier is not None:
+                coordinator.finish_capture_state(did, identifier)
+            remove_listener()
+    if capture is None:
+        raise ServiceValidationError(
+            "The S1 strip has not reported a complete effect and brightness. "
+            "Play an effect on the strip and try again."
+        )
+    pattern, level = capture
+    await _save_named_pattern(
+        coordinator,
+        did,
+        name,
+        pattern,
+        level,
+        favourite_entries(device, effect_family(device, coordinator.effect_types)),
+    )
+
+
+async def _save_named_pattern(
+    coordinator: LeproCoordinator,
+    did: str,
+    name: str,
+    pattern: str,
+    level: int,
+    cloud_effects: dict[str, tuple[str, str, int]],
+) -> None:
+    store = getattr(coordinator, "custom_effects", None)
+    if store is None:
+        raise ServiceValidationError("Custom effects are not available for this entry")
+    name = custom_name(name)
+    if not name:
+        raise ServiceValidationError("Effect name must not be empty")
+    if custom_label(name) in cloud_effects:
+        raise ServiceValidationError(
+            f"A Lepro favourite is already called {custom_label(name)!r}"
+        )
+    await store.async_set(did, name, pattern, level)
 
 
 async def async_setup_entry(
@@ -534,49 +617,20 @@ class LeproCloudLight(LightEntity):
         self, name: str, pattern: str, brightness_pct: int = 100
     ) -> None:
         """Save a named pattern in Home Assistant for the Effect list."""
-        await self._save_named_pattern(
-            name, self._checked_pattern(pattern), int(brightness_pct) * 10
+        await _save_named_pattern(
+            self.coordinator,
+            self.device_id,
+            name,
+            self._checked_pattern(pattern),
+            int(brightness_pct) * 10,
+            self._cloud_scene_entries,
         )
 
     async def async_save_current_effect(self, name: str) -> None:
         """Save the active S1 pattern reported by the light."""
-        if not supports_effect_capture(self.device):
-            raise ServiceValidationError(
-                "Saving the current effect requires an S1 strip"
-            )
-        state = self.coordinator.states.get(self.device_id, {})
-        if not self.available or not self.is_on or self._work_mode != WORK_MODE_SCENE:
-            raise ServiceValidationError(
-                "Play an effect on the S1 strip before saving it"
-            )
-        pattern = state.get("d50")
-        level = parse_wire_integer(state.get(DP_RGBIC_BRIGHTNESS))
-        # Capture a complete native frame without applying the E1 editor grammar.
-        if (
-            not isinstance(pattern, str)
-            or re.fullmatch(r"N01:P[0-9][A-Za-z0-9]{8,8189};", pattern) is None
-            or level is None
-            or not 1 <= level <= 1000
-        ):
-            raise ServiceValidationError(
-                "The S1 strip has not reported a complete effect and brightness"
-            )
-        await self._save_named_pattern(name, pattern, level)
-
-    async def _save_named_pattern(self, name: str, pattern: str, level: int) -> None:
-        store = getattr(self.coordinator, "custom_effects", None)
-        if store is None:
-            raise ServiceValidationError(
-                "Custom effects are not available for this entry"
-            )
-        name = custom_name(name)
-        if not name:
-            raise ServiceValidationError("Effect name must not be empty")
-        if custom_label(name) in self._cloud_scene_entries:
-            raise ServiceValidationError(
-                f"A Lepro favourite is already called {custom_label(name)!r}"
-            )
-        await store.async_set(self.device_id, name, pattern, level)
+        await async_capture_current_effect(
+            self.coordinator, self.device_id, self.device, name
+        )
 
     async def async_delete_effect(self, name: str) -> None:
         """Remove a pattern saved in Home Assistant."""

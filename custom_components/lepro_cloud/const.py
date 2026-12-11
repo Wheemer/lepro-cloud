@@ -9,6 +9,7 @@ PLATFORMS = [
     Platform.LIGHT,
     Platform.SELECT,
     Platform.SWITCH,
+    Platform.TEXT,
 ]
 
 CONF_REGION = "region"

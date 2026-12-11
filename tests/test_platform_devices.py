@@ -41,6 +41,9 @@ def _install_platform_import_stubs() -> None:
     button_component = types.ModuleType("homeassistant.components.button")
     button_component.ButtonEntity = RecordingEntity
 
+    text_component = types.ModuleType("homeassistant.components.text")
+    text_component.TextEntity = RecordingEntity
+
     binary_sensor_component = types.ModuleType("homeassistant.components.binary_sensor")
     binary_sensor_component.BinarySensorDeviceClass = types.SimpleNamespace(
         CONNECTIVITY="connectivity"
@@ -69,6 +72,7 @@ def _install_platform_import_stubs() -> None:
         LIGHT="light",
         SELECT="select",
         SWITCH="switch",
+        TEXT="text",
     )
 
     paho = types.ModuleType("paho")
@@ -92,6 +96,7 @@ def _install_platform_import_stubs() -> None:
     sys.modules["homeassistant.components.switch"] = switch_component
     sys.modules["homeassistant.components.select"] = select_component
     sys.modules["homeassistant.components.button"] = button_component
+    sys.modules["homeassistant.components.text"] = text_component
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules["homeassistant.core"] = homeassistant_core
     sys.modules["homeassistant.exceptions"] = homeassistant_exceptions
@@ -160,6 +165,7 @@ class FakeCoordinator:
             "legacy-1": {"did": "legacy-1", "name": "Unknown"},
         }
         self.states: dict[str, dict[str, Any]] = {}
+        self.capture_reports: dict[str, tuple[str, int]] = {}
         self.effect_types: dict[str, str] = {}
         self.connected = True
         self.commands: list[tuple[str, dict[str, Any]]] = []
@@ -170,6 +176,9 @@ class FakeCoordinator:
 
     def command(self, did: str, values: dict[str, Any]) -> None:
         self.commands.append((did, values))
+
+    def request_capture_state(self, did: str) -> int | None:
+        return None
 
     def listen(self, listener: Callable[[str], None]) -> Callable[[], None]:
         self.listeners.append(listener)
