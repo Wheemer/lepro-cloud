@@ -1473,6 +1473,7 @@ class LeproCoordinator:
             client.on_disconnect = _mqtt_callback(self._on_disconnect)
             client.on_message = _mqtt_callback(self._on_message)
             client.on_subscribe = _mqtt_callback(self._on_subscribe)
+            client.on_publish = _mqtt_callback(self._on_publish)
             client.connect_async(str(info["host"]), int(info["port"]), MQTT_KEEPALIVE)
             self.client = client
             self.tmp = tmp
@@ -1543,7 +1544,11 @@ class LeproCoordinator:
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
         for did, device in self.devices.items():
             for topic in subscription_topics(did):
-                self._check_subscription(client.subscribe(topic, qos=0))
+                self._check_subscription(
+                    client.subscribe(topic, qos=0),
+                    did=did,
+                    kind=topic.split("/prp/", 1)[1],
+                )
             if not self._publish_state_query(client, did):
                 self.hass.loop.call_soon_threadsafe(
                     self._set_transport_state, client, False
@@ -1560,7 +1565,17 @@ class LeproCoordinator:
                 client.subscribe(f"le/{secret}/act/app/exe", qos=0)
             )
 
-    def _check_subscription(self, result: Any) -> None:
+    def _check_subscription(
+        self, result: Any, *, did: str | None = None, kind: str = "account"
+    ) -> None:
+        mid = result[1] if result is not None and type(result[1]) is int else None
+        _LOGGER.debug(
+            "Lepro MQTT subscription queued: device=%s topic_kind=%s mid=%s code=%s",
+            device_index(self.devices, did),
+            kind,
+            mid,
+            safe_code(result[0]) if result is not None else None,
+        )
         if result is not None and result[0] != mqtt.MQTT_ERR_SUCCESS:
             _LOGGER.warning(
                 "Lepro MQTT subscription queue failed: code=%s", safe_code(result[0])
@@ -1574,12 +1589,17 @@ class LeproCoordinator:
         self,
         client: mqtt.Client,
         _userdata: Any,
-        _mid: int,
+        mid: int,
         reason_codes: list[Any],
         _properties: Any,
     ) -> None:
         if self._stopping or client is not self.client:
             return
+        _LOGGER.debug(
+            "Lepro MQTT subscription result: mid=%s codes=%s",
+            mid if type(mid) is int else None,
+            [safe_code(code) for code in reason_codes],
+        )
         if any(_reason_failed(code) for code in reason_codes):
             _LOGGER.warning(
                 "Lepro broker rejected a subscription: codes=%s",
@@ -1589,6 +1609,32 @@ class LeproCoordinator:
                 self._set_transport_state, client, False
             )
             self._request_refresh()
+
+    def _on_publish(
+        self,
+        client: mqtt.Client,
+        _userdata: Any,
+        mid: int,
+        _reason_code: Any,
+        _properties: Any,
+    ) -> None:
+        """QoS 0 completion means socket send, not broker/device acknowledgement."""
+        if self._stopping or client is not self.client:
+            return
+        _LOGGER.debug(
+            "Lepro MQTT publish sent: mid=%s qos=0 device_receipt=unconfirmed",
+            mid if type(mid) is int else None,
+        )
+
+    def _log_read_publish(self, did: str, kind: str, result: Any) -> None:
+        """Correlate local sends without exposing a device ID or topic."""
+        mid = getattr(result, "mid", None)
+        _LOGGER.debug(
+            "Lepro MQTT read queued: device=%s request=%s mid=%s qos=0",
+            device_index(self.devices, did),
+            kind,
+            mid if type(mid) is int else None,
+        )
 
     def _request_refresh(self) -> None:
         if hasattr(self, "_refresh_requested"):
@@ -1956,6 +2002,7 @@ class LeproCoordinator:
                 safe_code(result.rc),
             )
             return False
+        self._log_read_publish(did, "state", result)
         _LOGGER.debug(
             "Lepro state query queued: device=%s datapoints=%s",
             device_index(self.devices, did),
@@ -2061,9 +2108,26 @@ class LeproCoordinator:
         """Use the APK's power probe and BC1's full recovery request."""
         self._publish_online_probe(did, ["d1"])
         if product_series(self.devices.get(did, {})) == "BC1":
+            self._publish_power_query(did)
             self._publish_online_probe(
                 did, ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
             )
+
+    def _publish_power_query(self, did: str) -> None:
+        """Read power alone on GET as well as the independent search path."""
+        try:
+            result = self.client.publish(topic_get(did), '{"d":["d1"]}', qos=0)
+        except Exception as err:  # noqa: BLE001 - sanitize transport exception text
+            log_failure(_LOGGER, logging.DEBUG, "Lepro power query failed", err)
+            return
+        if result is not None and result.rc != mqtt.MQTT_ERR_SUCCESS:
+            _LOGGER.debug(
+                "Lepro power query rejected: device=%s code=%s",
+                device_index(self.devices, did),
+                safe_code(result.rc),
+            )
+            return
+        self._log_read_publish(did, "power", result)
 
     def _publish_online_probe(self, did: str, datapoints: list[str]) -> None:
         """Queue one independent read-only request without exposing its topic."""
@@ -2076,6 +2140,7 @@ class LeproCoordinator:
         if result is not None and result.rc != mqtt.MQTT_ERR_SUCCESS:
             _LOGGER.debug("Lepro online probe rejected: code=%s", safe_code(result.rc))
         else:
+            self._log_read_publish(did, "online_probe", result)
             _LOGGER.debug(
                 "Lepro online probe queued: device=%s datapoints=%s",
                 device_index(self.devices, did),

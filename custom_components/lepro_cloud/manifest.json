@@ -1,7 +1,12 @@
 {
   "domain": "lepro_cloud",
   "name": "Lepro Cloud",
-  "after_dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "after_dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
   "codeowners": [],
   "config_flow": true,
   "documentation": "https://github.com/Wheemer/lepro-cloud",
@@ -11,5 +16,5 @@
   "requirements": [
     "paho-mqtt>=2.1.0"
   ],
-  "version": "0.2.10-12"
+  "version": "0.2.10-13"
 }
