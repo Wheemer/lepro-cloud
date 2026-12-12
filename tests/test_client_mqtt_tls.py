@@ -626,7 +626,7 @@ def test_bc1_full_probe_still_runs_when_power_probe_cannot_be_queued(failure):
     ]
 
 
-def test_idle_recovery_probes_only_unavailable_lights_and_accepts_power_reply():
+def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     module = _load_client_module()
     co = module.LeproCoordinator.__new__(module.LeproCoordinator)
     co.capture_reports = {}
@@ -646,7 +646,8 @@ def test_idle_recovery_probes_only_unavailable_lights_and_accepts_power_reply():
         loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
     )
     co._probe_unavailable_lights()
-    assert co.client.publishes == [("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)]
+    assert co.client.publishes[0] == ("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)
+    assert co.client.publishes[1][0] == "le/103/prp/get"
     co._on_message(
         co.client,
         None,
@@ -657,7 +658,8 @@ def test_idle_recovery_probes_only_unavailable_lights_and_accepts_power_reply():
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 1
+    assert len(co.client.publishes) == 3
+    assert co.client.publishes[-1][0] == "le/103/prp/get"
 
 
 def test_read_send_and_subscription_diagnostics_are_correlatable_and_private(caplog):
@@ -817,3 +819,29 @@ def test_quiet_lights_and_plugs_get_bounded_reads_without_becoming_offline(monke
     co._probe_unavailable_lights()
     assert len(co.client.publishes) > count
     assert all(topic.endswith("/get") for topic, _, _ in co.client.publishes)
+
+
+def test_early_reports_cannot_bypass_subscription_barrier_or_cancel_timeout():
+    _, co = _subscription_coordinator()
+    co._on_connect(co.client, None, None, 0, None)
+    timer = co._initial_state_timer
+    for did in co.devices:
+        co._apply_report(did, {"online": 1, "d1": 0})
+    assert co.client.publishes == []  # No premature optional d6 read.
+    assert co._initial_state_timer is timer
+    co._retry_missing_state(co.client, 1)
+    assert co._subscriptions_failed
+    assert not co.connected
+
+
+def test_unanswered_plug_is_retried_during_maintenance_without_optimistic_state():
+    _, co = _subscription_coordinator()
+    co.devices = {"1": {"series": "P1", "type": 2}}
+    co.connected = True
+    co._probe_unavailable_lights()
+    assert len(co.client.publishes) == 1
+    topic, payload, _ = co.client.publishes[0]
+    assert topic == "le/1/prp/get"
+    assert "d1" in json.loads(payload)["d"]
+    assert not co.device_available("1")
+    assert co.states == {}

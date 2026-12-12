@@ -1059,7 +1059,7 @@ class LeproCoordinator:
         self._notify_all()
 
     def _probe_unavailable_lights(self) -> None:
-        """Check offline lights independently of user commands."""
+        """Refresh missing or quiet devices independently of user commands."""
         if self.client is None or not self.connected or self._stopping:
             return
         now = time.monotonic()
@@ -1071,6 +1071,9 @@ class LeproCoordinator:
             missing_power = product_series(
                 device
             ) == "BC1" and "d1" not in self.states.get(did, {})
+            if not is_light(device) and not self.device_available(did):
+                self._query_device(did)
+                continue
             if is_light(device) and (not self.device_available(did) or missing_power):
                 if missing_power:
                     self._query_device(did)
@@ -2076,6 +2079,8 @@ class LeproCoordinator:
     def _publish_optional_state_query(
         self, client: mqtt.Client, did: str, datapoint: str
     ) -> None:
+        if did in getattr(self, "_pending_device_subscriptions", {}):
+            return
         try:
             result = client.publish(
                 topic_get(did), json.dumps(make_get_payload((datapoint,))), qos=0
@@ -2262,7 +2267,9 @@ class LeproCoordinator:
         if DP_ONLINE in state:
             self._fresh.add(did)
         self._accepted_reports = getattr(self, "_accepted_reports", 0) + 1
-        if not self._devices_missing_initial_state():
+        if not self._devices_missing_initial_state() and not getattr(
+            self, "_pending_device_subscriptions", {}
+        ):
             self._cancel_initial_state_retry()
         self._notify(did)
         if first_bc1_power and self.client and self.connected:
