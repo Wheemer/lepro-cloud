@@ -124,6 +124,10 @@ async def main():
     subscriptions = set()
     commands = []
     broker_writers = []
+    device_state = {
+        "d1": 1, "d2": INITIAL_MODE, "d3": 0, "d4": 0,
+        "d5": "000000000000", "d50": RED, "d52": 500, "d53": 30,
+    }
 
     async def broker(reader, writer):
         broker_writers.append(writer)
@@ -173,16 +177,7 @@ async def main():
                         response = {
                             "id": data["id"],
                             "c": 0,
-                            "d": {
-                                "d1": 1,
-                                "d2": INITIAL_MODE,
-                                "d3": 0,
-                                "d4": 0,
-                                "d5": "000000000000",
-                                "d50": RED,
-                                "d52": 500,
-                                "d53": 30,
-                            },
+                            "d": dict(device_state),
                         }
                         writer.write(
                             packet(0x30, text(target) + json.dumps(response).encode())
@@ -205,6 +200,7 @@ async def main():
                             )
                         )
                         await release_report.wait()
+                        device_state.update(data["d"])
                         target = f"le/{DID}/prp/rpt"
                         report = {"d": data["d"]}
                         writer.write(

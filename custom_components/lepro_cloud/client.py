@@ -779,6 +779,10 @@ class LeproCoordinator:
         self._family_scene_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
         self._reauth_requested = False
         self._fresh: set[str] = set()
+        self._last_report_at: dict[str, float] = {}
+        self._last_health_query_at: dict[str, float] = {}
+        self._subscription_devices: dict[int, str] = {}
+        self._pending_device_subscriptions: dict[str, set[int]] = {}
         self._pending_commands: dict[int, tuple[str, float]] = {}
         self._command_lock = threading.Lock()
         self._command_timers: set[asyncio.TimerHandle] = set()
@@ -1058,7 +1062,12 @@ class LeproCoordinator:
         """Check offline lights independently of user commands."""
         if self.client is None or not self.connected or self._stopping:
             return
+        now = time.monotonic()
+        if not hasattr(self, "_last_health_query_at"):
+            self._last_health_query_at = {}
         for did, device in self.devices.items():
+            if did in getattr(self, "_pending_device_subscriptions", {}):
+                continue
             missing_power = product_series(
                 device
             ) == "BC1" and "d1" not in self.states.get(did, {})
@@ -1066,6 +1075,18 @@ class LeproCoordinator:
                 if missing_power:
                     self._query_device(did)
                 self._probe_online(did)
+                continue
+            last_report = getattr(self, "_last_report_at", {}).get(did)
+            last_query = self._last_health_query_at.get(did)
+            if (
+                last_report is not None
+                and now - last_report >= 300
+                and (last_query is None or now - last_query >= 300)
+            ):
+                # A quiet device may be healthy. Read without inventing offline
+                # state, changing its power, or restarting the transport.
+                self._last_health_query_at[did] = now
+                self._query_device(did)
 
     async def _load_device_scenes(self) -> None:
         """Load app scenes without making device discovery unavailable."""
@@ -1542,23 +1563,20 @@ class LeproCoordinator:
             len(self.devices),
         )
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
-        for did, device in self.devices.items():
+        # Paho invokes SUBACK callbacks after on_connect returns. Keep reads
+        # behind each device's complete subscription set, including reconnects.
+        self._subscriptions_failed = False
+        self._subscription_devices = {}
+        self._pending_device_subscriptions = {did: set() for did in self.devices}
+        for did in self.devices:
             for topic in subscription_topics(did):
+                result = client.subscribe(topic, qos=0)
                 self._check_subscription(
-                    client.subscribe(topic, qos=0),
-                    did=did,
-                    kind=topic.split("/prp/", 1)[1],
+                    result, did=did, kind=topic.split("/prp/", 1)[1]
                 )
-            if not self._publish_state_query(client, did):
-                self.hass.loop.call_soon_threadsafe(
-                    self._set_transport_state, client, False
-                )
-                self._request_refresh()
-            elif is_light(device) and (
-                product_series(device) == "BC1"
-                or product_series(device).startswith("S1-")
-            ):
-                self._probe_online(did)
+                if result is not None and result[0] == mqtt.MQTT_ERR_SUCCESS:
+                    self._subscription_devices[result[1]] = did
+                    self._pending_device_subscriptions[did].add(result[1])
         secret = getattr(getattr(self, "api", None), "secret", None)
         if secret:
             self._check_subscription(
@@ -1576,9 +1594,11 @@ class LeproCoordinator:
             mid,
             safe_code(result[0]) if result is not None else None,
         )
-        if result is not None and result[0] != mqtt.MQTT_ERR_SUCCESS:
+        if result is None or result[0] != mqtt.MQTT_ERR_SUCCESS:
+            self._subscriptions_failed = True
             _LOGGER.warning(
-                "Lepro MQTT subscription queue failed: code=%s", safe_code(result[0])
+                "Lepro MQTT subscription queue failed: code=%s",
+                safe_code(result[0]) if result is not None else None,
             )
             self.hass.loop.call_soon_threadsafe(
                 self._set_transport_state, self.client, False
@@ -1593,14 +1613,20 @@ class LeproCoordinator:
         reason_codes: list[Any],
         _properties: Any,
     ) -> None:
-        if self._stopping or client is not self.client:
+        if (
+            self._stopping
+            or client is not self.client
+            or getattr(self, "_subscriptions_failed", False)
+        ):
             return
         _LOGGER.debug(
             "Lepro MQTT subscription result: mid=%s codes=%s",
             mid if type(mid) is int else None,
             [safe_code(code) for code in reason_codes],
         )
-        if any(_reason_failed(code) for code in reason_codes):
+        did = getattr(self, "_subscription_devices", {}).pop(mid, None)
+        if not reason_codes or any(_reason_failed(code) for code in reason_codes):
+            self._subscriptions_failed = True
             _LOGGER.warning(
                 "Lepro broker rejected a subscription: codes=%s",
                 [safe_code(code) for code in reason_codes],
@@ -1609,6 +1635,29 @@ class LeproCoordinator:
                 self._set_transport_state, client, False
             )
             self._request_refresh()
+            return
+        if did is not None:
+            pending = self._pending_device_subscriptions.get(did)
+            if pending is not None:
+                pending.discard(mid)
+                if not pending:
+                    self._pending_device_subscriptions.pop(did, None)
+                    self._start_device_reads(client, did)
+
+    def _start_device_reads(self, client: mqtt.Client, did: str) -> None:
+        """Read state only once the broker has granted the reply subscriptions."""
+        if self._stopping or client is not self.client or did not in self.devices:
+            return
+        if not self._publish_state_query(client, did):
+            self.hass.loop.call_soon_threadsafe(
+                self._set_transport_state, client, False
+            )
+            self._request_refresh()
+        elif is_light(self.devices[did]) and (
+            product_series(self.devices[did]) == "BC1"
+            or product_series(self.devices[did]).startswith("S1-")
+        ):
+            self._probe_online(did)
 
     def _on_publish(
         self,
@@ -1651,6 +1700,14 @@ class LeproCoordinator:
         if self._stopping or client is not self.client or not self.connected:
             return
         self._initial_state_timer = None
+        if getattr(self, "_pending_device_subscriptions", {}):
+            self._subscriptions_failed = True
+            _LOGGER.warning(
+                "Lepro MQTT reply subscriptions were not confirmed; reconnecting"
+            )
+            self._set_transport_state(client, False)
+            self._request_refresh()
+            return
         missing = self._devices_missing_initial_state()
         if not missing:
             return
@@ -1693,7 +1750,9 @@ class LeproCoordinator:
             return
         _LOGGER.debug("Retrying Lepro BC1 power probes: devices=%s", len(missing))
         for did in missing:
-            self._publish_online_probe(did, ["d1"])
+            if did not in getattr(self, "_pending_device_subscriptions", {}):
+                self._publish_online_probe(did, ["d1"])
+                self._publish_power_query(did)
         self._initial_state_timer = self.hass.loop.call_later(
             40, self._retry_bc1_power, client
         )
@@ -1704,6 +1763,8 @@ class LeproCoordinator:
             return
         self._cancel_initial_state_retry()
         if connected:
+            self._last_report_at = {}
+            self._last_health_query_at = {}
             self._fresh = set()
             self.capture_reports.clear()
             self._capture_queries.clear()
@@ -1962,6 +2023,8 @@ class LeproCoordinator:
         self, client: mqtt.Client, did: str, *, capture_id: int | None = None
     ) -> bool:
         """Expose queue failure without logging topics or an external traceback."""
+        if did in getattr(self, "_pending_device_subscriptions", {}):
+            return True
         try:
             datapoints = self._state_query_datapoints(self.devices[did])
             # The APK's ordinary bulb status request omits d6. Query scene
@@ -2039,6 +2102,7 @@ class LeproCoordinator:
             or not self.connected
             or self._stopping
             or did not in self.devices
+            or did in getattr(self, "_pending_device_subscriptions", {})
         ):
             return None
         identifier = make_get_payload()["id"]
@@ -2106,6 +2170,8 @@ class LeproCoordinator:
 
     def _probe_online(self, did: str) -> None:
         """Use the APK's power probe and BC1's full recovery request."""
+        if did in getattr(self, "_pending_device_subscriptions", {}):
+            return
         self._publish_online_probe(did, ["d1"])
         if product_series(self.devices.get(did, {})) == "BC1":
             self._publish_power_query(did)
@@ -2179,6 +2245,9 @@ class LeproCoordinator:
         """Apply a broker report on Home Assistant's event loop."""
         if self._stopping:
             return
+        if not hasattr(self, "_last_report_at"):
+            self._last_report_at = {}
+        self._last_report_at[did] = time.monotonic()
         cached = self.states.setdefault(did, {})
         first_bc1_power = (
             product_series(self.devices.get(did, {})) == "BC1"
