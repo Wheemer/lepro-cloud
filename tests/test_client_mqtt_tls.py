@@ -56,6 +56,12 @@ def _install_client_import_stubs() -> None:
     sys.modules["paho.mqtt.client"] = paho_mqtt_client
 
 
+def _confirm_subscriptions(coordinator):
+    """Deliver successful broker grants for existing connection fixtures."""
+    for mid in list(getattr(coordinator, "_subscription_devices", {})):
+        coordinator._on_subscribe(coordinator.client, None, mid, [0], None)
+
+
 class RecordingMqttClient:
     last_instance: RecordingMqttClient | None = None
 
@@ -76,8 +82,9 @@ class RecordingMqttClient:
     def connect_async(self, host: str, port: int, keepalive: int) -> None:
         self.connected_to = (host, port, keepalive)
 
-    def subscribe(self, topic: str, qos: int) -> None:
+    def subscribe(self, topic: str, qos: int) -> tuple[int, int]:
         self.subscriptions.append((topic, qos))
+        return (0, len(self.subscriptions))
 
     def publish(self, topic: str, payload: str, qos: int) -> None:
         self.publishes.append((topic, payload, qos))
@@ -226,14 +233,21 @@ def test_bc1_power_probes_continue_every_40_seconds_and_stop_on_off_report():
         handle = scheduled[-1]
         handle.callback(*handle.args)
         assert scheduled[-1].delay == 40
-    assert broker.publishes == [("le/2/prp/dsr/app/get", '{"d":["d1"]}', 0)] * 3
+    assert (
+        broker.publishes
+        == [
+            ("le/2/prp/dsr/app/get", '{"d":["d1"]}', 0),
+            ("le/2/prp/get", '{"d":["d1"]}', 0),
+        ]
+        * 3
+    )
     co._apply_report("2", {"online": 1, "d1": 0})
     # An unanswered S1 must not keep BC1 probes publishing.
     handle = scheduled[-1]
     before = len(scheduled)
     handle.callback(*handle.args)
     assert len(scheduled) == before
-    assert len(broker.publishes) == 4  # Includes the deferred d6 query.
+    assert len(broker.publishes) == 7  # Includes the deferred d6 query.
     assert co.states["2"]["d1"] == 0
 
 
@@ -330,6 +344,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
 
     coordinator._on_connect(mqtt_client, None, None, 0, None)
 
+    _confirm_subscriptions(coordinator)
     assert coordinator.connected is True
     assert mqtt_client.subscriptions == [
         ("le/123/prp/rpt", 0),
@@ -417,6 +432,7 @@ def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> No
 
     coordinator._on_connect(mqtt_client, None, None, 0, None)
 
+    _confirm_subscriptions(coordinator)
     request = json.loads(mqtt_client.publishes[0][1])
     assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
 
@@ -610,7 +626,7 @@ def test_bc1_full_probe_still_runs_when_power_probe_cannot_be_queued(failure):
     ]
 
 
-def test_idle_recovery_probes_only_unavailable_lights_and_accepts_power_reply():
+def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     module = _load_client_module()
     co = module.LeproCoordinator.__new__(module.LeproCoordinator)
     co.capture_reports = {}
@@ -630,7 +646,8 @@ def test_idle_recovery_probes_only_unavailable_lights_and_accepts_power_reply():
         loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
     )
     co._probe_unavailable_lights()
-    assert co.client.publishes == [("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)]
+    assert co.client.publishes[0] == ("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)
+    assert co.client.publishes[1][0] == "le/103/prp/get"
     co._on_message(
         co.client,
         None,
@@ -641,7 +658,8 @@ def test_idle_recovery_probes_only_unavailable_lights_and_accepts_power_reply():
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 1
+    assert len(co.client.publishes) == 3
+    assert co.client.publishes[-1][0] == "le/103/prp/get"
 
 
 def test_read_send_and_subscription_diagnostics_are_correlatable_and_private(caplog):
@@ -705,3 +723,125 @@ def test_bc1_minimal_get_reply_restores_actual_power_without_search_reply(power)
     assert co.states["123"]["d1"] == power
     assert co.device_available("123")
     assert "123" not in co._devices_missing_initial_state()
+
+
+def _subscription_coordinator():
+    module = _load_client_module()
+    co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.hass = types.SimpleNamespace(
+        loop=types.SimpleNamespace(
+            call_soon_threadsafe=lambda fn, *args: fn(*args),
+            call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+        )
+    )
+    co._schedule_device_updates = lambda: None
+    co.devices = {str(i): {"series": "BC1", "type": 1} for i in (1, 2)}
+    co.client = RecordingMqttClient()
+    return module, co
+
+
+def test_startup_waits_for_each_devices_complete_subscription_grant():
+    _, co = _subscription_coordinator()
+    co._on_connect(co.client, None, None, 0, None)
+    assert co.client.publishes == []
+    mids = sorted(co._pending_device_subscriptions["1"])
+    for mid in mids[:-1]:
+        co._on_subscribe(co.client, None, mid, [0], None)
+        assert co.client.publishes == []
+    co._on_subscribe(co.client, None, mids[-1], [0], None)
+    assert len(co.client.publishes) == 4
+    assert all(topic.startswith("le/1/") for topic, _, _ in co.client.publishes)
+    co._on_subscribe(co.client, None, mids[-1], [0], None)
+    assert len(co.client.publishes) == 4
+    _confirm_subscriptions(co)
+    assert any(topic.startswith("le/2/") for topic, _, _ in co.client.publishes)
+
+
+@pytest.mark.parametrize("codes", [[128], []])
+def test_rejected_or_empty_subscription_grant_never_starts_reads(codes):
+    _, co = _subscription_coordinator()
+    co._on_connect(co.client, None, None, 0, None)
+    mids = list(co._subscription_devices)
+    co._on_subscribe(co.client, None, mids[0], codes, None)
+    for mid in mids[1:]:
+        co._on_subscribe(co.client, None, mid, [0], None)
+    assert co.client.publishes == []
+    assert co._subscriptions_failed
+    assert not co.connected
+    assert co._refresh_requested.is_set()
+
+
+def test_missing_subscription_grant_times_out_without_sending_unreceivable_reads():
+    _, co = _subscription_coordinator()
+    co._on_connect(co.client, None, None, 0, None)
+    co._retry_missing_state(co.client, 1)
+    assert co._subscriptions_failed
+    assert not co.connected
+    assert co.client.publishes == []
+    assert co._refresh_requested.is_set()
+
+
+def test_reconnect_requires_new_grants_and_ignores_old_client_and_mid():
+    _, co = _subscription_coordinator()
+    co._on_connect(co.client, None, None, 0, None)
+    old_client = co.client
+    co.client = RecordingMqttClient()
+    co._on_connect(co.client, None, None, 0, None)
+    for mid in list(co._subscription_devices):
+        co._on_subscribe(old_client, None, mid, [0], None)
+    co._on_subscribe(co.client, None, 999, [0], None)
+    assert co.client.publishes == []
+    _confirm_subscriptions(co)
+    assert len(co.client.publishes) == 8
+
+
+def test_quiet_lights_and_plugs_get_bounded_reads_without_becoming_offline(monkeypatch):
+    module, co = _subscription_coordinator()
+    co.devices = {"1": {"series": "S1-5", "type": 1}, "2": {"series": "P1", "type": 2}}
+    co.states = {did: {"d1": 0, "online": 1} for did in co.devices}
+    co._fresh = set(co.devices)
+    co.connected = True
+    co._last_report_at = {"1": 0, "2": 0}
+    clock = [301]
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+    co._probe_unavailable_lights()
+    assert {topic.split("/")[1] for topic, _, _ in co.client.publishes} == {"1", "2"}
+    count = len(co.client.publishes)
+    co._probe_unavailable_lights()
+    assert len(co.client.publishes) == count
+    assert all(co.device_available(did) for did in co.devices)
+    assert all(co.states[did]["d1"] == 0 for did in co.devices)
+    co._apply_report("1", {"d1": 0, "online": 1})
+    clock[0] = 600
+    co._probe_unavailable_lights()
+    assert len(co.client.publishes) == count
+    clock[0] = 602
+    co._probe_unavailable_lights()
+    assert len(co.client.publishes) > count
+    assert all(topic.endswith("/get") for topic, _, _ in co.client.publishes)
+
+
+def test_early_reports_cannot_bypass_subscription_barrier_or_cancel_timeout():
+    _, co = _subscription_coordinator()
+    co._on_connect(co.client, None, None, 0, None)
+    timer = co._initial_state_timer
+    for did in co.devices:
+        co._apply_report(did, {"online": 1, "d1": 0})
+    assert co.client.publishes == []  # No premature optional d6 read.
+    assert co._initial_state_timer is timer
+    co._retry_missing_state(co.client, 1)
+    assert co._subscriptions_failed
+    assert not co.connected
+
+
+def test_unanswered_plug_is_retried_during_maintenance_without_optimistic_state():
+    _, co = _subscription_coordinator()
+    co.devices = {"1": {"series": "P1", "type": 2}}
+    co.connected = True
+    co._probe_unavailable_lights()
+    assert len(co.client.publishes) == 1
+    topic, payload, _ = co.client.publishes[0]
+    assert topic == "le/1/prp/get"
+    assert "d1" in json.loads(payload)["d"]
+    assert not co.device_available("1")
+    assert co.states == {}

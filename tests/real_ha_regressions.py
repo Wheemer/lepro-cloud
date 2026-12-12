@@ -38,6 +38,12 @@ from custom_components.lepro_cloud.scenes import merge_scenes, selected_effect
 RUN_ID = str(time.time_ns())
 
 
+def _confirm_subscriptions(coordinator):
+    """Deliver successful broker grants for existing connection fixtures."""
+    for mid in list(getattr(coordinator, "_subscription_devices", {})):
+        coordinator._on_subscribe(coordinator.client, None, mid, [0], None)
+
+
 class Broker:
     def __init__(self):
         self.messages = []
@@ -114,6 +120,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.co.devices = {did: dict(fixture["device"])}
         self.co.connected = False
         self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
         await self.hass.async_block_till_done()
         self.co._on_message(
             self.broker,
@@ -206,6 +213,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             co.client = Broker()
             seen.append(co)
             co._on_connect(co.client, None, None, 0, None)
+            _confirm_subscriptions(co)
 
         with (
             patch.object(client.LeproCoordinator, "_start_mqtt", transport),
@@ -338,6 +346,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.broker.publish = drop_first
         with patch.object(client, "REQUEST_TIMEOUT", 0.01):
             self.co._on_connect(self.broker, None, None, 0, None)
+            _confirm_subscriptions(self.co)
             await self.hass.async_block_till_done()
             self.assertFalse(self.co.device_available(did))
             async with asyncio.timeout(2):
@@ -355,6 +364,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.co.devices = {"123": {"did": "123", "type": 1, "series": "SE1"}}
         with patch.object(client, "REQUEST_TIMEOUT", 0.005):
             self.co._on_connect(self.broker, None, None, 0, None)
+            _confirm_subscriptions(self.co)
             async with asyncio.timeout(2):
                 while len(self.broker.messages) < 6:
                     await asyncio.sleep(0.001)
@@ -363,6 +373,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.co._state_query_retries, 2)
             self.assertIsNone(self.co._initial_state_timer)
         self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
         await self.hass.async_block_till_done()
         handle = self.co._initial_state_timer
         self.assertIsNotNone(handle)
@@ -1132,6 +1143,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         def transport(co, info, certs):
             co.client = Broker()
             co._on_connect(co.client, None, None, 0, None)
+            _confirm_subscriptions(co)
 
         with (
             patch.object(client.LeproCoordinator, "async_start", start),
@@ -1777,6 +1789,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.broker.messages[-1][1]["d"]["d50"], "saved-eaves")
         self.assertEqual(self.broker.messages[-1][1]["d"]["d52"], 1000)
         self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
         await self.hass.async_block_till_done()
         queries = [payload["d"] for topic, payload in self.broker.messages if topic.endswith("/get")]
         self.assertTrue(any("d53" in query and "d52" in query for query in queries))
@@ -1968,6 +1981,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
     ):
         self.co.connected = False
         self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
         self.assertFalse(self.co.connected)
         self.co._on_subscribe(self.broker, None, 1, [128], None)
         await self.hass.async_block_till_done()
@@ -1976,6 +1990,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def test_queued_connection_callback_cannot_revive_a_replaced_client(self):
         self.co.connected = False
         self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
         self.co.client = Broker()
         await self.hass.async_block_till_done()
         self.assertFalse(self.co.connected)
@@ -1988,6 +2003,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             }
             self.co.effect_types = {series: "smartbulb"}
             self.co._on_connect(self.broker, None, None, 0, None)
+            _confirm_subscriptions(self.co)
             await self.hass.async_block_till_done()
             queries = [
                 payload
@@ -2002,6 +2018,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.broker.publish = lambda *args, **kwargs: SimpleNamespace(rc=1)
         self.co.connected = False
         self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
         await self.hass.async_block_till_done()
         self.assertFalse(self.co.connected)
         self.assertTrue(self.co._refresh_requested.is_set())
@@ -2262,6 +2279,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         await self.report("lamp", {"online": 1, "d1": 1})
         self.assertTrue(self.co.device_available("lamp"))
         self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
         await asyncio.sleep(0)
         self.assertFalse(self.co.device_available("lamp"))
         await self.report("lamp", {"d1": 1})
@@ -2273,6 +2291,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         }
         self.co.api.secret = "fixture-secret"
         self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
         await asyncio.sleep(0)
         self.assertEqual(len(self.broker.messages), 22)
         self.assertEqual(len(self.broker.subscriptions), 45)

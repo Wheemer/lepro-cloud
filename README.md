@@ -220,6 +220,10 @@ Each supported device has a **Cloud connection** diagnostic entity. It shows the
 
 P1 plug settings and STV1 backlight settings appear as additional configuration entities on their devices.
 
+## Automations
+
+Use the light's **Effect** selector in automations to choose a favourite, then adjust brightness independently. See the [automation examples](docs/AUTOMATIONS.md) for cycling favourites with a button and scheduling an exact pattern.
+
 ## Updating
 
 Open the Lepro Cloud repository in Marketplace to install an available update, then restart Home Assistant.
@@ -234,7 +238,7 @@ Confirm the device is accessible in the Lepro app using the same account. Check 
 
 ### Home Assistant asks you to sign in again
 
-Complete the reauthentication prompt using the same Lepro account. For an account configured through app authorization, use that authorization flow again.
+Complete the reauthentication prompt using the same Lepro account email address and password.
 
 ### Reporting a problem
 
