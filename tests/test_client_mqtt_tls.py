@@ -165,7 +165,7 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state(scene_topic):
         assert "d1" not in coordinator.states[did]
     assert coordinator._devices_missing_initial_state() == {"3", "4"}
     coordinator._retry_missing_state(broker, 2)
-    assert len(broker.publishes) == 6
+    assert len(broker.publishes) == 8
     assert {topic for topic, _, _ in broker.publishes} == {
         f"le/{did}/prp/{suffix}"
         for did in ("3", "4")
@@ -174,6 +174,7 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state(scene_topic):
     for did in ("3", "4"):
         assert coordinator.device_available(did) == (scene_topic == "getr")
         assert (f"le/{did}/prp/dsr/app/get", '{"d":["d1"]}', 0) in broker.publishes
+        assert (f"le/{did}/prp/get", '{"d":["d1"]}', 0) in broker.publishes
         assert (
             f"le/{did}/prp/dsr/app/get",
             '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
@@ -336,7 +337,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == 3
+    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 3)
     topic, payload, qos = mqtt_client.publishes[0]
     assert topic == "le/123/prp/get"
     assert qos == 0
@@ -600,6 +601,7 @@ def test_bc1_full_probe_still_runs_when_power_probe_cannot_be_queued(failure):
     co._probe_online("123")
     assert attempts == [
         ("le/123/prp/dsr/app/get", {"d": ["d1"]}, 0),
+        ("le/123/prp/get", {"d": ["d1"]}, 0),
         (
             "le/123/prp/dsr/app/get",
             {"d": ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]},
@@ -640,3 +642,66 @@ def test_idle_recovery_probes_only_unavailable_lights_and_accepts_power_reply():
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
     assert len(co.client.publishes) == 1
+
+
+def test_read_send_and_subscription_diagnostics_are_correlatable_and_private(caplog):
+    module = _load_client_module()
+    coordinator = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    coordinator.devices = {"PRIVATE_DEVICE": {"series": "BC1", "type": 1}}
+    coordinator.client = RecordingMqttClient()
+    coordinator._stopping = False
+    caplog.set_level(logging.DEBUG)
+    coordinator._check_subscription((0, 41), did="PRIVATE_DEVICE", kind="getr")
+    coordinator._on_subscribe(coordinator.client, None, 41, [0], None)
+    result = types.SimpleNamespace(mid=42, rc=0)
+    coordinator._log_read_publish("PRIVATE_DEVICE", "state", result)
+    coordinator._on_publish(coordinator.client, None, 42, 0, None)
+    assert "device=1 topic_kind=getr mid=41 code=0" in caplog.text
+    assert "subscription result: mid=41 codes=[0]" in caplog.text
+    assert "device=1 request=state mid=42 qos=0" in caplog.text
+    assert "publish sent: mid=42 qos=0 device_receipt=unconfirmed" in caplog.text
+    assert "PRIVATE_DEVICE" not in caplog.text
+    assert "le/" not in caplog.text
+
+
+def test_retired_client_send_completion_is_not_reported(caplog):
+    module = _load_client_module()
+    coordinator = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    coordinator.client = RecordingMqttClient()
+    coordinator._stopping = False
+    caplog.set_level(logging.DEBUG)
+    coordinator._on_publish(RecordingMqttClient(), None, 42, 0, None)
+    coordinator._stopping = True
+    coordinator._on_publish(coordinator.client, None, 43, 0, None)
+    assert "publish sent" not in caplog.text
+
+
+@pytest.mark.parametrize("power", [0, 1])
+def test_bc1_minimal_get_reply_restores_actual_power_without_search_reply(power):
+    module = _load_client_module()
+    co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.devices = {"123": {"series": "BC1", "type": 1}}
+    co.client = RecordingMqttClient()
+    co.connected = True
+    co.hass = types.SimpleNamespace(
+        loop=types.SimpleNamespace(
+            call_soon_threadsafe=lambda fn, *args: fn(*args),
+            call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+        )
+    )
+    co._schedule_device_updates = lambda: None
+    co._probe_online("123")
+    assert ("le/123/prp/get", '{"d":["d1"]}', 0) in co.client.publishes
+    # Model a device that answers only the minimal ordinary GET. This is a
+    # protocol-path regression, not a reproduction on the reporter's bulbs.
+    co._on_message(
+        co.client,
+        None,
+        types.SimpleNamespace(
+            topic="le/123/prp/getr",
+            payload=json.dumps({"d": {"d1": power}}).encode(),
+        ),
+    )
+    assert co.states["123"]["d1"] == power
+    assert co.device_available("123")
+    assert "123" not in co._devices_missing_initial_state()
