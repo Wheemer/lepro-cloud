@@ -53,7 +53,9 @@ def test_actual_mqtt_callback_keeps_integral_decimal_report():
         )
         await asyncio.sleep(0)
         coordinator._apply_report.assert_called_once()
-        did, state = coordinator._apply_report.call_args.args
+        did, state, identifier, topic_kind = coordinator._apply_report.call_args.args
+        assert identifier is None
+        assert topic_kind == "getr"
         assert did == "123"
         assert state == {
             "online": 1, "d1": 1, "d2": 2, "d50": "native-pattern",

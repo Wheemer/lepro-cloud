@@ -765,6 +765,7 @@ class LeproCoordinator:
         self.states: dict[str, dict[str, Any]] = {}
         self.capture_reports: dict[str, tuple[str, int]] = {}
         self._capture_queries: dict[tuple[str, int], dict[str, Any]] = {}
+        self._capture_untagged: dict[str, dict[str, Any]] = {}
         self.listeners: set[Callable[[str], None]] = set()
         self.client: mqtt.Client | None = None
         self.tmp: tempfile.TemporaryDirectory[str] | None = None
@@ -1771,6 +1772,7 @@ class LeproCoordinator:
             self._fresh = set()
             self.capture_reports.clear()
             self._capture_queries.clear()
+            self._capture_untagged.clear()
             for did, state in self.states.items():
                 state.pop(DP_ONLINE, None)
                 if product_series(self.devices.get(did, {})) == "BC1":
@@ -1918,7 +1920,13 @@ class LeproCoordinator:
                     )
                 else:
                     self.hass.loop.call_soon_threadsafe(
-                        self._dispatch_mqtt, _client, self._apply_report, did, clean
+                        self._dispatch_mqtt,
+                        _client,
+                        self._apply_report,
+                        did,
+                        clean,
+                        None,
+                        topic_kind,
                     )
             else:
                 self.hass.loop.call_soon_threadsafe(
@@ -2113,7 +2121,10 @@ class LeproCoordinator:
         identifier = make_get_payload()["id"]
         while (did, identifier) in self._capture_queries:
             identifier = make_get_payload()["id"]
+        if any(device_id == did for device_id, _ in self._capture_queries):
+            return None
         self._capture_queries[did, identifier] = {}
+        self._capture_untagged[did] = {"fields": {}, "candidate": None, "reads": 1}
         status_queued = self._publish_state_query(client, did, capture_id=identifier)
         pair_queued = self._publish_capture_pair(client, did)
         if status_queued or pair_queued:
@@ -2145,6 +2156,15 @@ class LeproCoordinator:
     def finish_capture_state(self, did: str, identifier: int) -> None:
         """Discard fragments when Save completes, times out or is cancelled."""
         self._capture_queries.pop((did, identifier), None)
+        pending = self._capture_untagged.pop(did, None)
+        if pending is not None:
+            _LOGGER.debug(
+                "Lepro capture finished: device=%s complete=%s split_fields=%s confirmation_reads=%s",
+                device_index(self.devices, did),
+                did in self.capture_reports,
+                sorted(pending["fields"]),
+                pending["reads"],
+            )
 
     def _expire_command(self, identifier: int) -> None:
         with self._command_lock:
@@ -2245,7 +2265,11 @@ class LeproCoordinator:
             ) + int(rejected)
 
     def _apply_report(
-        self, did: str, state: dict[str, Any], identifier: int | None = None
+        self,
+        did: str,
+        state: dict[str, Any],
+        identifier: int | None = None,
+        topic_kind: str | None = None,
     ) -> None:
         """Apply a broker report on Home Assistant's event loop."""
         if self._stopping:
@@ -2261,7 +2285,7 @@ class LeproCoordinator:
         )
         cached.update(state)
         if supports_effect_capture(self.devices.get(did, {})):
-            self._update_capture_report(did, state, identifier)
+            self._update_capture_report(did, state, identifier, topic_kind)
         if not hasattr(self, "_fresh"):
             self._fresh = set()
         if DP_ONLINE in state:
@@ -2291,6 +2315,7 @@ class LeproCoordinator:
         did: str,
         report: dict[str, Any],
         identifier: int | None,
+        topic_kind: str | None = None,
     ) -> None:
         """Remember brightness only when it can be tied to the current pattern."""
         if (
@@ -2299,6 +2324,9 @@ class LeproCoordinator:
             or report.get(DP_ONLINE) == 0
         ):
             self.capture_reports.pop(did, None)
+            pending = self._capture_untagged.get(did)
+            if pending is not None:
+                pending.update(fields={}, candidate=None)
             for (device_id, _), fields in self._capture_queries.items():
                 if device_id == did:
                     fields.clear()
@@ -2333,6 +2361,41 @@ class LeproCoordinator:
 
         if pattern is not None and brightness is not None:
             self.capture_reports[did] = (pattern, brightness)
+            return
+
+        pending = self._capture_untagged.get(did)
+        if pending is None or (pattern is None and brightness is None):
+            return
+        # The APK's getDpState request has no ID. Only collect its search
+        # replies inside this Save attempt, never values from the state cache,
+        # ordinary status queries, or unsolicited reports.
+        if identifier is not None or topic_kind != "dsr/app/getr":
+            pending.update(fields={}, candidate=None)
+            return
+        fields = pending["fields"]
+        for key, value in (("d50", pattern), (DP_RGBIC_BRIGHTNESS, brightness)):
+            if value is not None:
+                if key in fields and fields[key] != value:
+                    fields.clear()
+                    pending["candidate"] = None
+                fields[key] = value
+        if fields.keys() < {"d50", DP_RGBIC_BRIGHTNESS}:
+            return
+        pair = (fields["d50"], fields[DP_RGBIC_BRIGHTNESS])
+        fields.clear()
+        if pending["candidate"] == pair:
+            self.capture_reports[did] = pair
+            _LOGGER.debug(
+                "Lepro capture confirmed: device=%s source=split_search_reply",
+                device_index(self.devices, did),
+            )
+        else:
+            pending["candidate"] = pair
+            # Untagged fragments have no snapshot identity. Re-read both
+            # fields and require agreement before storing a split pair.
+            if self.client and self.connected and pending["reads"] < 3:
+                pending["reads"] += 1
+                self._publish_capture_pair(self.client, did)
 
     def _schedule_device_updates(self) -> None:
         """Schedule availability updates from the MQTT callback thread."""
