@@ -620,7 +620,7 @@ def test_s1_refreshes_capture_without_reusing_stale_brightness(
 
     def publish(topic, payload, *, qos):
         data = json.loads(payload)
-        if data["d"] in (["d53"], ["d50", "d52"]):
+        if data["d"] in (["d53"], ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]):
             return
         queries.append((topic, data["d"], qos))
         identifier = data["id"]
@@ -737,7 +737,11 @@ def test_s1_targeted_capture_pair_without_cached_brightness(
         with pytest.raises(ServiceValidationError, match="complete effect"):
             asyncio.run(save())
         assert co.custom_effects.effects("123") == {}
-    assert ("le/123/prp/dsr/app/get", {"d": ["d50", "d52"]}, 0) in published
+    assert (
+        "le/123/prp/dsr/app/get",
+        {"d": ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]},
+        0,
+    ) in published
     assert all(topic.endswith("/get") for topic, _, _ in published)
     assert not co.listeners
     assert not co._capture_queries
@@ -1077,3 +1081,60 @@ def test_s1_untagged_brightness_does_not_survive_an_off_report():
     co._update_capture_report("123", {"d1": 0}, None, "getr")
     assert co._capture_untagged["123"]["fields"] == {}
     assert co._capture_untagged["123"]["candidate"] is None
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_restart_capture_uses_light_screen_refresh_without_length_side_query(
+    series, monkeypatch
+):
+    client = _load_module("client")
+    light = _load_module("light")
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    did = "123"
+    co.connected = True
+    co.devices[did] = {"type": 1, "series": series}
+    co.custom_effects = FakeCustomEffects()
+    # Startup has reported power only, exactly as in the reporter's excerpt.
+    co._apply_report(did, {"online": 1, "d1": 1})
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    full = {"d": ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]}
+    sent = []
+
+    def publish(topic, payload, *, qos):
+        data = json.loads(payload)
+        sent.append((topic, data, qos))
+
+        def reply(fields):
+            co._on_message(
+                co.client,
+                None,
+                types.SimpleNamespace(
+                    topic=f"le/{did}/prp/getr",
+                    payload=json.dumps({"d": fields}).encode(),
+                ),
+            )
+
+        # Contract fixture: emulate an unchanged running effect. Only the
+        # verified app light-screen request yields the full state. This is
+        # not a recording of the reporter's firmware.
+        if topic == f"le/{did}/prp/dsr/app/get" and data == full:
+            asyncio.get_running_loop().call_soon(
+                reply, {"d1": 1, "d2": 2, "d50": pattern, "d52": 643, "d53": 30}
+            )
+        elif data.get("d") == ["d53"]:
+            asyncio.get_running_loop().call_soon(reply, {"d53": 30})
+        return types.SimpleNamespace(rc=0)
+
+    co.client = types.SimpleNamespace(publish=publish)
+    monkeypatch.setattr(light, "CAPTURE_REFRESH_TIMEOUT", 0.02)
+
+    async def save():
+        co.hass = types.SimpleNamespace(loop=asyncio.get_running_loop())
+        await light.async_capture_current_effect(co, did, co.devices[did], "Pastel")
+
+    asyncio.run(save())
+    assert co.custom_effects.effects(did) == {"Pastel": (pattern, 643)}
+    assert (f"le/{did}/prp/dsr/app/get", full, 0) in sent
+    assert not any(data["d"] == ["d53"] for _, data, _ in sent)
+    assert all(topic.endswith("/get") for topic, _, _ in sent)
+    assert not co._capture_queries and not co._capture_untagged

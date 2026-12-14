@@ -2052,7 +2052,7 @@ class LeproCoordinator:
             result = client.publish(topic_get(did), json.dumps(payload), qos=0)
             if result is None or result.rc == mqtt.MQTT_ERR_SUCCESS:
                 for datapoint in datapoints:
-                    if datapoint in optional:
+                    if datapoint in optional and capture_id is None:
                         if (
                             datapoint == "d6"
                             and product_series(self.devices[did]) == "BC1"
@@ -2108,7 +2108,7 @@ class LeproCoordinator:
             self._publish_state_query(self.client, did)
 
     def request_capture_state(self, did: str) -> int | None:
-        """Request status and an APK-style targeted pattern/brightness pair."""
+        """Request status and the APK light screen's full RGBIC search refresh."""
         client = self.client
         if (
             not client
@@ -2126,30 +2126,32 @@ class LeproCoordinator:
         self._capture_queries[did, identifier] = {}
         self._capture_untagged[did] = {"fields": {}, "candidate": None, "reads": 1}
         status_queued = self._publish_state_query(client, did, capture_id=identifier)
-        pair_queued = self._publish_capture_pair(client, did)
-        if status_queued or pair_queued:
+        refresh_queued = self._publish_capture_refresh(client, did)
+        if status_queued or refresh_queued:
             return identifier
         self.finish_capture_state(did, identifier)
         return None
 
-    def _publish_capture_pair(self, client: mqtt.Client, did: str) -> bool:
-        """Use AIotUtils.getDpState's direct search-topic read for d50/d52."""
+    def _publish_capture_refresh(self, client: mqtt.Client, did: str) -> bool:
+        """Use AIotUtils.searchDevice, as LightBaseActivity does for cloud reads."""
         try:
             result = client.publish(
-                topic_online_probe(did), '{"d":["d50","d52"]}', qos=0
+                topic_online_probe(did),
+                '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
+                qos=0,
             )
         except Exception as err:  # noqa: BLE001 - sanitize broker exception text
-            log_failure(_LOGGER, logging.DEBUG, "Lepro capture pair query failed", err)
+            log_failure(_LOGGER, logging.DEBUG, "Lepro capture state query failed", err)
             return False
         if result is not None and result.rc != mqtt.MQTT_ERR_SUCCESS:
             _LOGGER.debug(
-                "Lepro capture pair query rejected: code=%s", safe_code(result.rc)
+                "Lepro capture state query rejected: code=%s", safe_code(result.rc)
             )
             return False
         _LOGGER.debug(
-            "Lepro capture pair query queued: device=%s datapoints=%s",
+            "Lepro capture state query queued: device=%s datapoints=%s",
             device_index(self.devices, did),
-            ["d50", "d52"],
+            ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"],
         )
         return True
 
@@ -2395,7 +2397,7 @@ class LeproCoordinator:
             # fields and require agreement before storing a split pair.
             if self.client and self.connected and pending["reads"] < 3:
                 pending["reads"] += 1
-                self._publish_capture_pair(self.client, did)
+                self._publish_capture_refresh(self.client, did)
 
     def _schedule_device_updates(self) -> None:
         """Schedule availability updates from the MQTT callback thread."""
