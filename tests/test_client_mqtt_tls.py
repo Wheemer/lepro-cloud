@@ -328,6 +328,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
     coordinator.capture_reports = {}
     coordinator._capture_queries = {}
+    coordinator._capture_untagged = {}
     coordinator.devices = {"123": {"did": "123", "series": series, "type": 1}}
     coordinator.connected = False
     coordinator._stopping = False
@@ -403,6 +404,7 @@ def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> No
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
     coordinator.capture_reports = {}
     coordinator._capture_queries = {}
+    coordinator._capture_untagged = {}
     coordinator.devices = {
         "tb2-1": {
             "did": "tb2-1",
@@ -631,6 +633,7 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     co = module.LeproCoordinator.__new__(module.LeproCoordinator)
     co.capture_reports = {}
     co._capture_queries = {}
+    co._capture_untagged = {}
     co.client = RecordingMqttClient()
     co.devices = {
         "101": {"type": 1, "series": "S1-30"},

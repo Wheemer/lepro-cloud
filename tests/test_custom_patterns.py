@@ -671,7 +671,9 @@ def test_s1_refreshes_capture_without_reusing_stale_brightness(
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
 @pytest.mark.parametrize("status_fails", [False, True])
-@pytest.mark.parametrize("response", ["complete", "split", "missing_brightness"])
+@pytest.mark.parametrize(
+    "response", ["complete", "split", "reverse", "missing_brightness", "unconfirmed"]
+)
 def test_s1_targeted_capture_pair_without_cached_brightness(
     series, status_fails, response, monkeypatch
 ):
@@ -682,7 +684,7 @@ def test_s1_targeted_capture_pair_without_cached_brightness(
     co.devices = {"123": {"type": 1, "series": series}}
     co.custom_effects = FakeCustomEffects()
     pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
-    co.states["123"] = {"online": 1, "d1": 1, "d2": 0, "d50": pattern, "d52": 537}
+    co.states["123"] = {"online": 1, "d1": 1, "d2": 2, "d50": pattern, "d52": 537}
     co._fresh.add("123")
     published = []
 
@@ -703,11 +705,18 @@ def test_s1_targeted_capture_pair_without_cached_brightness(
             )
 
         loop = asyncio.get_running_loop()
+        if (
+            response == "unconfirmed"
+            and sum(topic.endswith("dsr/app/get") for topic, _, _ in published) > 1
+        ):
+            return types.SimpleNamespace(rc=0)
         if response == "complete":
             loop.call_soon(reply, {"d50": pattern, "d52": 643})
         else:
+            if response == "reverse":
+                loop.call_soon(reply, {"d52": 643})
             loop.call_soon(reply, {"d50": pattern})
-            if response == "split":
+            if response in {"split", "unconfirmed"}:
                 loop.call_soon(reply, {"d52": 643})
         # The targeted pair may arrive before the current work mode.
         loop.call_soon(reply, {"d2": 2})
@@ -721,7 +730,7 @@ def test_s1_targeted_capture_pair_without_cached_brightness(
         co.hass = types.SimpleNamespace(loop=asyncio.get_running_loop())
         await entity.async_save_current_effect("Evening")
 
-    if response == "complete":
+    if response in {"complete", "split", "reverse"}:
         asyncio.run(save())
         assert co.custom_effects.effects("123") == {"Evening": (pattern, 643)}
     else:
@@ -732,6 +741,7 @@ def test_s1_targeted_capture_pair_without_cached_brightness(
     assert all(topic.endswith("/get") for topic, _, _ in published)
     assert not co.listeners
     assert not co._capture_queries
+    assert not co._capture_untagged
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
@@ -1015,3 +1025,55 @@ def test_ee1_checks_header_and_refuses_e1_white_patterns() -> None:
     with pytest.raises(ServiceValidationError, match="require RGB"):
         asyncio.run(light.async_play_pattern(E1_60_SAMPLES["white_dots"]))
     assert coordinator.commands == []
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_untagged_capture_requires_fresh_confirmation_and_clears_on_change(series):
+    client = _load_module("client")
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.connected = True
+    did = "123"
+    co.devices[did] = {"type": 1, "series": series}
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    other = pattern.replace("FF0000", "EE0000", 1)
+    co.states[did] = {"online": 1, "d1": 1, "d2": 2, "d50": pattern, "d52": 100}
+    sent = []
+    co.client = types.SimpleNamespace(publish=lambda *args, **kw: sent.append(args))
+    identifier = co.request_capture_state(did)
+    assert identifier is not None
+    assert co.request_capture_state(did) is None
+
+    def report(fields, topic="dsr/app/getr"):
+        co._update_capture_report(did, fields, None, topic)
+
+    report({"d50": pattern})
+    assert did not in co.capture_reports  # cached brightness is not a fragment
+    report({"d52": 643})
+    assert did not in co.capture_reports  # first pair is only a candidate
+    report({"d52": 643})
+    report({"d50": other}, "rpt")  # an app change interrupts confirmation
+    report({"d50": other})
+    assert did not in co.capture_reports
+    report({"d52": 750})
+    assert did not in co.capture_reports
+    report({"d52": 750})
+    report({"d50": other})
+    assert co.capture_reports[did] == (other, 750)
+    co.finish_capture_state(did, identifier)
+    assert not co._capture_untagged
+    assert not co._capture_queries
+    assert len([args for args in sent if args[0].endswith("dsr/app/get")]) <= 3
+
+
+def test_s1_untagged_brightness_does_not_survive_an_off_report():
+    client = _load_module("client")
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.devices["123"] = {"type": 1, "series": "S1-5"}
+    co._capture_untagged["123"] = {
+        "fields": {"d52": 500},
+        "candidate": ("old", 500),
+        "reads": 1,
+    }
+    co._update_capture_report("123", {"d1": 0}, None, "getr")
+    assert co._capture_untagged["123"]["fields"] == {}
+    assert co._capture_untagged["123"]["candidate"] is None
