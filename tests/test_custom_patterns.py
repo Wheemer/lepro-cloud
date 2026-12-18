@@ -495,7 +495,7 @@ E1_DEVICES = {
 }
 
 
-def _effect_controls(series: str = "E1-60") -> tuple[Any, Any, Any, Any]:
+def _effect_controls(series: str = "E1-60") -> tuple[Any, Any, Any, Any, Any]:
     effects, _disk = _load_custom_effects(None)
     asyncio.run(effects.async_load())
     coordinator = FakeCoordinator()
@@ -525,23 +525,31 @@ def _effect_controls(series: str = "E1-60") -> tuple[Any, Any, Any, Any]:
         for entity in added["button"]
         if entity._attr_name == "Delete saved effect"
     )
+    play = next(
+        entity
+        for entity in added["button"]
+        if entity._attr_name == "Play saved effect"
+    )
+    play.hass = FakeHass()
     asyncio.run(picker.async_added_to_hass())
-    return effects, coordinator, picker, delete
+    return effects, coordinator, picker, delete, play
 
 
 def test_compatible_lights_get_the_saved_effect_controls() -> None:
-    _effects, _coordinator, picker, delete = _effect_controls()
+    _effects, _coordinator, picker, delete, play = _effect_controls()
 
-    assert picker.device_id == delete.device_id == "eaves"
+    assert picker.device_id == delete.device_id == play.device_id == "eaves"
     assert picker._attr_unique_id == "lepro_cloud_eaves_saved_effect"
     assert delete._attr_unique_id == "lepro_cloud_eaves_delete_saved_effect"
+    assert play._attr_unique_id == "lepro_cloud_eaves_play_saved_effect"
     assert picker._attr_entity_category == "config"
     assert delete._attr_entity_category == "config"
+    assert play._attr_entity_category == "config"
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
 def test_s1_captures_replays_and_deletes_a_home_assistant_effect(series):
-    store, coordinator, picker, delete = _effect_controls(series)
+    store, coordinator, picker, delete, _play = _effect_controls(series)
     light = _load_module("light")
     pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
     coordinator.states["eaves"] = {
@@ -852,7 +860,7 @@ def test_s1_device_page_name_and_button_capture_only_the_target():
 
 
 def test_saved_effect_controls_keep_stable_ids_and_join_the_lights_device() -> None:
-    _effects, coordinator, picker, delete = _effect_controls()
+    _effects, coordinator, picker, delete, play = _effect_controls()
     light = _load_module("light").LeproCloudLight(
         coordinator, "eaves", dict(E1_DEVICES["eaves"])
     )
@@ -860,8 +868,14 @@ def test_saved_effect_controls_keep_stable_ids_and_join_the_lights_device() -> N
     # Changing these would orphan the entities users already have.
     assert picker._attr_unique_id == "lepro_cloud_eaves_saved_effect"
     assert delete._attr_unique_id == "lepro_cloud_eaves_delete_saved_effect"
-    ids = {light._attr_unique_id, picker._attr_unique_id, delete._attr_unique_id}
-    assert len(ids) == 3
+    assert play._attr_unique_id == "lepro_cloud_eaves_play_saved_effect"
+    ids = {
+        light._attr_unique_id,
+        picker._attr_unique_id,
+        delete._attr_unique_id,
+        play._attr_unique_id,
+    }
+    assert len(ids) == 4
     assert (picker._attr_name, picker._attr_icon) == (
         "Saved effect",
         "mdi:playlist-star",
@@ -870,17 +884,20 @@ def test_saved_effect_controls_keep_stable_ids_and_join_the_lights_device() -> N
         "Delete saved effect",
         "mdi:delete",
     )
+    assert (play._attr_name, play._attr_icon) == ("Play saved effect", "mdi:play")
     assert picker._attr_has_entity_name and delete._attr_has_entity_name
+    assert play._attr_has_entity_name
     assert (
         picker._attr_device_info["identifiers"]
         == delete._attr_device_info["identifiers"]
+        == play._attr_device_info["identifiers"]
         == light._attr_device_info["identifiers"]
         == {("lepro_cloud", "eaves")}
     )
 
 
 def test_removed_controls_and_light_stop_following_the_saved_effects() -> None:
-    effects, coordinator, picker, _delete = _effect_controls()
+    effects, coordinator, picker, _delete, _play = _effect_controls()
     coordinator.states["eaves"] = {"online": 1, "d1": 1, "d2": 2, "d53": 60}
     light = _load_module("light").LeproCloudLight(
         coordinator, "eaves", dict(E1_DEVICES["eaves"])
@@ -913,7 +930,7 @@ def test_controls_are_skipped_without_a_saved_effect_store() -> None:
 
 
 def test_picker_lists_saved_effects_and_delete_removes_the_chosen_one() -> None:
-    effects, _coordinator, picker, delete = _effect_controls()
+    effects, _coordinator, picker, delete, _play = _effect_controls()
     asyncio.run(effects.async_set("eaves", "Ends", E1_60_SAMPLES["red_off_blue"], 700))
     asyncio.run(effects.async_set("eaves", "Snow", E1_60_SAMPLES["white_dots"], 800))
 
@@ -931,19 +948,57 @@ def test_picker_lists_saved_effects_and_delete_removes_the_chosen_one() -> None:
     assert picker.current_option is None
 
 
-def test_picker_refuses_unknown_effects_and_delete_needs_a_choice() -> None:
-    effects, _coordinator, picker, delete = _effect_controls()
+def test_picker_refuses_unknown_effects_and_buttons_need_a_choice() -> None:
+    effects, coordinator, picker, delete, play = _effect_controls()
     asyncio.run(effects.async_set("eaves", "Ends", E1_60_SAMPLES["red_off_blue"], 700))
 
     with pytest.raises(ServiceValidationError):
         asyncio.run(picker.async_select_option("Missing (HA)"))
     with pytest.raises(ServiceValidationError, match="Choose an effect"):
         asyncio.run(delete.async_press())
+    with pytest.raises(ServiceValidationError, match="Choose an effect"):
+        asyncio.run(play.async_press())
     assert list(effects.effects("eaves")) == ["Ends"]
+    assert coordinator.commands == []
+
+
+def test_play_button_applies_the_chosen_saved_effect() -> None:
+    # Issue #124: picking an effect on the device page sent nothing, so the
+    # Play button must send the same command as the light's Effect selector.
+    effects, coordinator, picker, _delete, play = _effect_controls()
+    coordinator.states["eaves"] = {"online": 1, "d1": 1, "d2": 2, "d53": 60}
+    asyncio.run(effects.async_set("eaves", "Ends", E1_60_SAMPLES["red_off_blue"], 700))
+    asyncio.run(effects.async_set("eaves", "Snow", E1_60_SAMPLES["white_dots"], 800))
+
+    asyncio.run(picker.async_select_option("Ends (HA)"))
+    assert coordinator.commands == []
+    asyncio.run(play.async_press())
+    assert coordinator.commands == [
+        (
+            "eaves",
+            {"d1": 1, "d2": 2, "d50": E1_60_SAMPLES["red_off_blue"], "d52": 700},
+        )
+    ]
+    # The effect stays saved and chosen, ready to play again or delete.
+    assert picker.current_option == "Ends (HA)"
+    assert list(effects.effects("eaves")) == ["Ends", "Snow"]
+
+
+def test_play_button_replays_a_captured_s1_effect_at_its_saved_level() -> None:
+    effects, coordinator, picker, _delete, play = _effect_controls("S1-5")
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    coordinator.states["eaves"] = {"online": 1, "d1": 1, "d2": 2, "d52": 537}
+    asyncio.run(effects.async_set("eaves", "Evening", pattern, 537))
+
+    asyncio.run(picker.async_select_option("Evening (HA)"))
+    asyncio.run(play.async_press())
+    assert coordinator.commands == [
+        ("eaves", {"d1": 1, "d2": 2, "d50": pattern, "d52": 537})
+    ]
 
 
 def test_deleting_from_the_picker_updates_the_lights_effect_list() -> None:
-    effects, coordinator, picker, delete = _effect_controls()
+    effects, coordinator, picker, delete, _play = _effect_controls()
     coordinator.states["eaves"] = {"online": 1, "d1": 1, "d2": 2, "d53": 60}
     light = _load_module("light").LeproCloudLight(
         coordinator, "eaves", dict(E1_DEVICES["eaves"])
@@ -990,7 +1045,7 @@ def test_ee1_builder_matches_apk_native_encoder(motion: str, payload: str) -> No
 
 
 def test_ee1_play_save_and_delete() -> None:
-    store, coordinator, picker, delete = _effect_controls("EE1-60")
+    store, coordinator, picker, delete, _play = _effect_controls("EE1-60")
     coordinator.states["eaves"] = {"d53": "60", "d1": 1, "d2": 2}
     light = _load_module("light").LeproCloudLight(
         coordinator, "eaves", coordinator.devices["eaves"]
