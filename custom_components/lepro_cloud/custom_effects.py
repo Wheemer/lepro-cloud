@@ -81,12 +81,12 @@ class CustomEffects:
         }
 
     def selected(self, did: str) -> str | None:
-        """Return the saved effect chosen for deletion, if it still exists."""
+        """Return the saved effect chosen on the device page, if it still exists."""
         name = self._selected.get(str(did))
         return name if name in self._effects.get(str(did), {}) else None
 
     def select(self, did: str, name: str) -> bool:
-        """Choose a saved effect for deletion; return False when it does not exist."""
+        """Choose a saved effect on the device page; return False if it is missing."""
         if name not in self._effects.get(str(did), {}):
             return False
         self._selected[str(did)] = name

@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .client import LeproCoordinator
 from .const import DOMAIN
 from .device import device_info, is_light, product_series
-from .light import async_capture_current_effect
+from .light import async_capture_current_effect, async_play_saved_effect
 from .patterns import supports_effect_capture, supports_saved_effects
 from .protocol import DP_WORK_MODE, WORK_MODE_SCREEN_SYNC
 
@@ -37,6 +37,9 @@ async def async_setup_entry(
         if product_series(device) == "STV1":
             entities.append(LeproCloudScreenSyncButton(coordinator, did, device))
         elif store is not None and supports_saved_effects(device):
+            entities.append(
+                LeproCloudPlaySavedEffectButton(coordinator, store, did, device)
+            )
             entities.append(LeproCloudDeleteSavedEffectButton(store, did, device))
             if supports_effect_capture(device):
                 entities.append(
@@ -81,6 +84,41 @@ class LeproCloudScreenSyncButton(ButtonEntity):
             self.coordinator.command,
             self.device_id,
             {DP_WORK_MODE: WORK_MODE_SCREEN_SYNC},
+        )
+
+
+class LeproCloudPlaySavedEffectButton(ButtonEntity):
+    """Play the effect chosen in the light's Saved effect picker."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Play saved effect"
+    _attr_icon = "mdi:play"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        coordinator: LeproCoordinator,
+        store: CustomEffects,
+        device_id: str,
+        device: dict[str, Any],
+    ) -> None:
+        self.coordinator = coordinator
+        self.store = store
+        self.device_id = device_id
+        self.device = device
+        self._attr_unique_id = f"{DOMAIN}_{device_id}_play_saved_effect"
+        self._attr_device_info = device_info(device, device_id, "Lepro Light")
+
+    async def async_press(self) -> None:
+        """Play the chosen saved effect on the light."""
+        name = self.store.selected(self.device_id)
+        if name is None:
+            raise ServiceValidationError(
+                "Choose an effect in Saved effect before playing"
+            )
+        await async_play_saved_effect(
+            self.coordinator, self.device_id, self.device, name, self.hass
         )
 
 
