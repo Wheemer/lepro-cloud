@@ -188,7 +188,7 @@ data:
   brightness_pct: 60
 ```
 
-Remove it with `lepro_cloud.delete_effect` and the same `name`, with or without `(HA)`. Or, from the light's device page, pick it in **Saved effect** and press **Delete saved effect**; both are under Configuration. The light's `custom_effects` attribute lists every pattern saved in Home Assistant. Saved patterns are stored in Home Assistant, not in your Lepro account, so they don't appear in the Lepro app. A pattern that doesn't match the light is refused and nothing is sent.
+Remove it with `lepro_cloud.delete_effect` and the same `name`, with or without `(HA)`. Or, from the light's device page, pick it in **Saved effect** and press **Play saved effect** to apply it or **Delete saved effect** to remove it; all three are under Configuration. The light's `custom_effects` attribute lists every pattern saved in Home Assistant. Saved patterns are stored in Home Assistant, not in your Lepro account, so they don't appear in the Lepro app. A pattern that doesn't match the light is refused and nothing is sent.
 
 #### Community effects
 
@@ -196,7 +196,7 @@ Use the **Lepro Cloud: Apply shared effect** action to play an effect from a Lep
 
 #### Save an S1 effect in Home Assistant
 
-Play an effect on your S1 strip. Under **Configuration** on the light's device page, enter an **Effect name** and press **Save current effect**. Automations can also use the **Lepro Cloud: Save current effect** action. Home Assistant stores the pattern and brightness reported by the strip. Choose **Name (HA)** in the light's **Effect** dropdown to replay it. To remove it, select it under **Saved effect** on the device page and press **Delete saved effect**.
+Play an effect on your S1 strip. Under **Configuration** on the light's device page, enter an **Effect name** and press **Save current effect**. Automations can also use the **Lepro Cloud: Save current effect** action. Home Assistant stores the pattern and brightness reported by the strip. Choose **Name (HA)** in the light's **Effect** dropdown to replay it, or select it under **Saved effect** on the device page and press **Play saved effect**. To remove it, select it there and press **Delete saved effect**.
 
 #### Pattern designer
 
