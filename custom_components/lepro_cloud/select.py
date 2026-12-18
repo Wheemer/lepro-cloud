@@ -39,7 +39,7 @@ async def async_setup_entry(
 
 
 class LeproCloudSavedEffectSelect(SelectEntity):
-    """Pick one of the light's Home Assistant effects, ready to delete."""
+    """Pick one of the light's Home Assistant effects, ready to play or delete."""
 
     _attr_has_entity_name = True
     _attr_name = "Saved effect"

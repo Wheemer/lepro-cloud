@@ -1263,7 +1263,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("d5", payload)
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
-    async def test_ee1_saved_effect_is_chosen_and_deleted_from_the_device_page(self):
+    async def test_ee1_saved_effect_is_chosen_played_and_deleted_from_the_device_page(self):
         pattern = (
             "#V:020F0F000000001E0F00000000;"
             "#I00:N01:P10001FF0000F210001000FU3V300164007EE1;"
@@ -1273,7 +1273,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             series="EE1-30", red_pattern=pattern
         )
 
-    async def test_e1_saved_effect_is_chosen_and_deleted_from_the_device_page(self):
+    async def test_e1_saved_effect_is_chosen_played_and_deleted_from_the_device_page(self):
         await self._exercise_saved_effect_controls(series="E1-30")
 
     async def _exercise_saved_effect_controls(self, series, red_pattern=None):
@@ -1310,7 +1310,14 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 entity_registry.async_get(hass), entry.entry_id
             )
             ids = {item.domain: item.entity_id for item in entities}
-            light_id, select_id, button_id = ids["light"], ids["select"], ids["button"]
+            light_id, select_id = ids["light"], ids["select"]
+            buttons = {
+                item.unique_id: item.entity_id
+                for item in entities
+                if item.domain == "button"
+            }
+            delete_id = buttons["lepro_cloud_e1_delete_saved_effect"]
+            play_id = buttons["lepro_cloud_e1_play_saved_effect"]
             if red_pattern is not None:
                 await hass.services.async_call(
                     "lepro_cloud", "play_pattern",
@@ -1333,11 +1340,12 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(hass.states.get(select_id).state, "unknown")
 
-            # Nothing chosen yet: the button refuses rather than guessing.
-            with self.assertRaises(ServiceValidationError):
-                await hass.services.async_call(
-                    "button", "press", {"entity_id": button_id}, blocking=True
-                )
+            # Nothing chosen yet: both buttons refuse rather than guessing.
+            for button_id in (delete_id, play_id):
+                with self.assertRaises(ServiceValidationError):
+                    await hass.services.async_call(
+                        "button", "press", {"entity_id": button_id}, blocking=True
+                    )
             sent = len(entry.runtime_data.client.messages)
 
             await hass.services.async_call(
@@ -1346,8 +1354,18 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             )
             await hass.async_block_till_done()
             self.assertEqual(hass.states.get(select_id).state, "Green (HA)")
+            # Choosing alone sends nothing; Play applies the chosen effect.
+            self.assertEqual(len(entry.runtime_data.client.messages), sent)
             await hass.services.async_call(
-                "button", "press", {"entity_id": button_id}, blocking=True
+                "button", "press", {"entity_id": play_id}, blocking=True
+            )
+            await hass.async_block_till_done()
+            self.assertEqual(entry.runtime_data.client.messages[-1][1]["d"], {
+                "d1": 1, "d2": 2, "d50": green, "d52": 1000,
+            })
+            sent = len(entry.runtime_data.client.messages)
+            await hass.services.async_call(
+                "button", "press", {"entity_id": delete_id}, blocking=True
             )
             await hass.async_block_till_done()
 
@@ -1359,7 +1377,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 entry.runtime_data.custom_effects.effects("e1"), {"Red": (red, 1000)}
             )
-            # Choosing and deleting is local; nothing is sent to the light.
+            # Deleting is local; nothing more is sent to the light.
             self.assertEqual(len(entry.runtime_data.client.messages), sent)
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 

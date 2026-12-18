@@ -165,6 +165,27 @@ async def _save_named_pattern(
     await store.async_set(did, name, pattern, level)
 
 
+async def async_play_saved_effect(
+    coordinator: LeproCoordinator,
+    did: str,
+    device: dict[str, Any],
+    name: str,
+    hass: HomeAssistant,
+) -> None:
+    """Play one effect saved in Home Assistant, for the device-page button.
+
+    Goes through the light's own Effect path, so pattern validation and
+    brightness handling are exactly what choosing the effect on the light
+    would do.
+    """
+    store = getattr(coordinator, "custom_effects", None)
+    if store is None or name not in store.effects(did):
+        raise ServiceValidationError(f"No saved effect called {name!r}")
+    entity = LeproCloudLight(coordinator, did, device)
+    entity.hass = hass
+    await entity.async_turn_on(effect=custom_label(name))
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
