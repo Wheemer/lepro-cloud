@@ -819,15 +819,21 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.co.devices = {"123": {"did": "123", "type": 1, "series": "B1"}}
         self.co.api.secret = "fixture-secret"
         try:
-            await self.co._async_start_mqtt(
-                {"host": "127.0.0.1", "port": server.sockets[0].getsockname()[1]},
-                {
-                    "root": cert.read_text(),
-                    "cert": cert.read_text(),
-                    "key": key.read_text(),
-                    "key_password": "fixture",
-                },
-            )
+            # Only this offline fixture permits loopback and its ephemeral port.
+            # Production endpoint rejection is covered by the unit regressions.
+            with patch.object(
+                client, "_validate_mqtt_endpoint",
+                side_effect=lambda info: (info["host"], info["port"]),
+            ):
+                await self.co._async_start_mqtt(
+                    {"host": "127.0.0.1", "port": server.sockets[0].getsockname()[1]},
+                    {
+                        "root": cert.read_text(),
+                        "cert": cert.read_text(),
+                        "key": key.read_text(),
+                        "key_password": "fixture",
+                    },
+                )
             await until(lambda: self.co.device_available("123"))
             self.assertTrue(packets)
             self.assertTrue(all(topic.endswith("/get") for topic, _ in packets))
