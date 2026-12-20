@@ -213,7 +213,11 @@ def test_bc1_power_probes_continue_every_40_seconds_and_stop_on_off_report():
         return handle
 
     co = module.LeproCoordinator(
-        types.SimpleNamespace(loop=types.SimpleNamespace(call_later=later)),
+        types.SimpleNamespace(
+            loop=types.SimpleNamespace(
+                call_later=later, call_soon_threadsafe=lambda f, *a: f(*a)
+            )
+        ),
         None,
         api=types.SimpleNamespace(),
     )
@@ -353,21 +357,17 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 3)
+    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 2)
     topic, payload, qos = mqtt_client.publishes[0]
-    assert topic == "le/123/prp/get"
     assert qos == 0
     request = json.loads(payload)
-    assert isinstance(request["id"], int)
-    assert request["d"] == (
-        ["online", "d1", "d2", "d3", "d4", "d5"]
-        if series == "BC1"
-        else ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-    )
-    if series != "BC1":
-        assert json.loads(mqtt_client.publishes[1][1])["d"] == ["d53"]
+    if series == "BC1":
+        assert topic == "le/123/prp/get"
+        assert isinstance(request["id"], int)
+        assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5"]
     else:
-        assert mqtt_client.publishes[1] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
+        assert topic == "le/123/prp/dsr/app/get"
+        assert request == {"d": ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]}
     expected_probe = (
         '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}'
         if series == "BC1"
@@ -562,10 +562,15 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
     co.connected = True
     co._command_lock = threading.Lock()
     co._pending_commands = {1: ("123", 0)}
+    co.hass = types.SimpleNamespace(
+        loop=types.SimpleNamespace(
+            call_soon_threadsafe=lambda f, *a: f(*a),
+            call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+        )
+    )
     co._expire_command(1)
     assert [topic for topic, _, _ in co.client.publishes] == [
-        "le/123/prp/get",
-        "le/123/prp/get",
+        "le/123/prp/dsr/app/get",
         "le/123/prp/dsr/app/get",
     ]
     assert co.client.publishes[-1][1:] == ('{"d":["d1"]}', 0)

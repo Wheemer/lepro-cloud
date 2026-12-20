@@ -89,8 +89,13 @@ def _current_capture(coordinator: LeproCoordinator, did: str) -> tuple[str, int]
     if (
         not coordinator.device_available(did)
         or not state_is_on(state)
-        or parse_wire_integer(state.get(DP_WORK_MODE)) != WORK_MODE_SCENE
+        or (
+            state.get(DP_WORK_MODE) is not None
+            and parse_wire_integer(state.get(DP_WORK_MODE)) != WORK_MODE_SCENE
+        )
     ):
+        return None
+    if state.get(DP_WORK_MODE) is None and did not in coordinator._capture_untagged:
         return None
     pattern, level = coordinator.capture_reports.get(did, ("", 0))
     # Capture the native frame without applying the E1 editor grammar.
