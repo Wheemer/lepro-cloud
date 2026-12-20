@@ -463,11 +463,16 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 api._host = "127.0.0.1"
                 api._session = session
                 api.token = "fixture-token"
-                self.assertEqual(await api.async_text("https://127.0.0.1/cert"), pem)
+                with patch.object(client, "_trusted_lepro_host", return_value=True):
+                    self.assertEqual(await api.async_text("https://127.0.0.1/cert"), pem)
                 self.assertEqual(seen[0]["App-Name"], client.APP_NAME)
                 api.token = None
-                with self.assertRaises(client.LeproApiError):
+                with (
+                    patch.object(client, "_trusted_lepro_host", return_value=True),
+                    self.assertRaises(client.LeproApiError) as error,
+                ):
                     await api.async_text("https://127.0.0.1/cert")
+                self.assertEqual(error.exception.http_status, 403)
         finally:
             await runner.cleanup()
 
@@ -818,15 +823,21 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.co.devices = {"123": {"did": "123", "type": 1, "series": "B1"}}
         self.co.api.secret = "fixture-secret"
         try:
-            await self.co._async_start_mqtt(
-                {"host": "127.0.0.1", "port": server.sockets[0].getsockname()[1]},
-                {
-                    "root": cert.read_text(),
-                    "cert": cert.read_text(),
-                    "key": key.read_text(),
-                    "key_password": "fixture",
-                },
-            )
+            # Only this offline fixture permits loopback and its ephemeral port.
+            # Production endpoint rejection is covered by the unit regressions.
+            with patch.object(
+                client, "_validate_mqtt_endpoint",
+                side_effect=lambda info: (info["host"], info["port"]),
+            ):
+                await self.co._async_start_mqtt(
+                    {"host": "127.0.0.1", "port": server.sockets[0].getsockname()[1]},
+                    {
+                        "root": cert.read_text(),
+                        "cert": cert.read_text(),
+                        "key": key.read_text(),
+                        "key_password": "fixture",
+                    },
+                )
             await until(lambda: self.co.device_available("123"))
             self.assertTrue(packets)
             self.assertTrue(all(topic.endswith("/get") for topic, _ in packets))

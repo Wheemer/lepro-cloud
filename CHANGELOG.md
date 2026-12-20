@@ -1,6 +1,24 @@
 # Changelog
 
-All notable changes to Lepro Cloud are documented here.
+Release notes are maintained in [docs/releases](docs/releases) and on
+[GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
+The entries below are historical; use the README for current setup instructions.
+
+## Unreleased
+
+- Restrict MQTT certificate downloads and every redirect to HTTPS on Lepro subdomains, using port 443. Send account authentication only to the active API origin.
+- Reject MQTT broker endpoints outside Lepro subdomains or TLS port 8883 before creating a connection.
+- Add bounded individual S1 state reads and ordinary split-reply capture, retaining fresh-brightness confirmation. These changes are covered by simulated regressions; first-save recovery on the affected physical strip is not yet confirmed.
+
+## Current published versions
+
+- [v0.2.11-3 prerelease](docs/releases/v0.2.11-3.md): includes the device-page Play saved effect control. E1-Plus-60 confirmation remains outstanding.
+- [v0.2.10 stable](docs/releases/v0.2.10.md): see the full release notes for product controls, saved effects and connection recovery.
+- [All intervening release notes](docs/releases).
+
+### Current account setup
+
+Setup uses a Lepro email address and password. The experimental app/Apple authorization flow advertised in v0.2.0 was subsequently removed from new setup. See [account setup and sharing](README.md#use-a-separate-account-for-home-assistant) and [legacy app-linked entries](docs/app-authorization.md). Historical release entries do not describe currently available setup methods.
 
 ## v0.2.0
 

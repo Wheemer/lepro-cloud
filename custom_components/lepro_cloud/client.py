@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import ssl
 import tempfile
 import threading
@@ -68,6 +69,8 @@ from .protocol import (
 from .scenes import EFFECT_FAMILIES, effect_family, merge_scenes, selected_effect
 
 _LOGGER = logging.getLogger(__name__)
+S1_FIELD_READ_DELAY = 1
+
 
 REQUEST_TIMEOUT = 20
 SCENE_PAGE_BUDGET = 120
@@ -95,6 +98,24 @@ class LeproError(Exception):
 
 class LeproAuthError(LeproError):
     """Authentication failed."""
+
+
+def _trusted_lepro_host(host: str | None) -> bool:
+    """Allow only DNS labels beneath Lepro's production domain, never IPs."""
+    return isinstance(host, str) and bool(
+        re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+lepro\.com", host)
+    )
+
+
+def _validate_mqtt_endpoint(info: Mapping[str, Any]) -> tuple[str, int]:
+    host = info.get("host")
+    port = info.get("port")
+    if not _trusted_lepro_host(host) or type(port) not in (str, int) or str(port) != "8883":
+        raise LeproMqttError(
+            "Lepro MQTT endpoint is not permitted",
+            reason="invalid_mqtt_endpoint",
+        )
+    return host, 8883
 
 
 class LeproApiError(LeproError):
@@ -662,13 +683,25 @@ class LeproApi:
         return [item for item in payload if isinstance(item, dict)]
 
     async def async_text(self, url: str) -> str:
-        """Download certificates, authenticating only the active HTTPS API origin."""
+        """Fetch PEMs over HTTPS from Lepro hosts; revalidate every redirect."""
         status = None
         destination_region = "unknown"
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 for _ in range(6):
                     parsed = urlsplit(url)
+                    if (
+                        parsed.scheme != "https"
+                        or not _trusted_lepro_host(parsed.hostname)
+                        or parsed.port not in (None, 443)
+                        or parsed.username is not None
+                        or parsed.password is not None
+                        or parsed.fragment
+                    ):
+                        raise LeproApiError(
+                            "Lepro certificate destination is not permitted",
+                            reason="invalid_certificate_url",
+                        )
                     trusted = (
                         parsed.scheme == "https"
                         and parsed.hostname == self._host
@@ -766,6 +799,7 @@ class LeproCoordinator:
         self.capture_reports: dict[str, tuple[str, int]] = {}
         self._capture_queries: dict[tuple[str, int], dict[str, Any]] = {}
         self._capture_untagged: dict[str, dict[str, Any]] = {}
+        self._s1_read_timers: dict[str, asyncio.TimerHandle] = {}
         self.listeners: set[Callable[[str], None]] = set()
         self.client: mqtt.Client | None = None
         self.tmp: tempfile.TemporaryDirectory[str] | None = None
@@ -1465,6 +1499,7 @@ class LeproCoordinator:
         Paho's network loop. A temporary broker outage must make entities
         unavailable, rather than repeatedly restart discovery and login.
         """
+        host, port = _validate_mqtt_endpoint(info)
         tmp = tempfile.TemporaryDirectory(prefix="lepro_cloud_")
         client: mqtt.Client | None = None
         loop_started = False
@@ -1499,7 +1534,7 @@ class LeproCoordinator:
             client.on_message = _mqtt_callback(self._on_message)
             client.on_subscribe = _mqtt_callback(self._on_subscribe)
             client.on_publish = _mqtt_callback(self._on_publish)
-            client.connect_async(str(info["host"]), int(info["port"]), MQTT_KEEPALIVE)
+            client.connect_async(host, port, MQTT_KEEPALIVE)
             self.client = client
             self.tmp = tmp
             loop_result = client.loop_start()
@@ -1766,6 +1801,9 @@ class LeproCoordinator:
         if self._stopping or client is not getattr(self, "client", None):
             return
         self._cancel_initial_state_retry()
+        for handle in getattr(self, "_s1_read_timers", {}).values():
+            handle.cancel()
+        self._s1_read_timers = {}
         if connected:
             self._last_report_at = {}
             self._last_health_query_at = {}
@@ -1775,6 +1813,9 @@ class LeproCoordinator:
             self._capture_untagged.clear()
             for did, state in self.states.items():
                 state.pop(DP_ONLINE, None)
+                if supports_effect_capture(self.devices.get(did, {})):
+                    for field in ("d2", "d50", "d52"):
+                        state.pop(field, None)
                 if product_series(self.devices.get(did, {})) == "BC1":
                     state.pop("d1", None)
             if self.devices:
@@ -2036,6 +2077,10 @@ class LeproCoordinator:
         """Expose queue failure without logging topics or an external traceback."""
         if did in getattr(self, "_pending_device_subscriptions", {}):
             return True
+        if supports_effect_capture(self.devices[did]):
+            queued = self._publish_capture_refresh(client, did)
+            self.hass.loop.call_soon_threadsafe(self._schedule_s1_fallback, client, did)
+            return queued
         try:
             datapoints = self._state_query_datapoints(self.devices[did])
             # The APK's ordinary bulb status request omits d6. Query scene
@@ -2123,14 +2168,45 @@ class LeproCoordinator:
             identifier = make_get_payload()["id"]
         if any(device_id == did for device_id, _ in self._capture_queries):
             return None
+        self.capture_reports.pop(did, None)
         self._capture_queries[did, identifier] = {}
         self._capture_untagged[did] = {"fields": {}, "candidate": None, "reads": 1}
-        status_queued = self._publish_state_query(client, did, capture_id=identifier)
         refresh_queued = self._publish_capture_refresh(client, did)
-        if status_queued or refresh_queued:
+        self._schedule_s1_fallback(client, did)
+        # A failed combined publish can still recover through individual reads.
+        if refresh_queued or did in self._s1_read_timers:
             return identifier
         self.finish_capture_state(did, identifier)
         return None
+
+    def _schedule_s1_fallback(self, client: mqtt.Client, did: str) -> None:
+        """Bound the read fallback to this connection and active refresh."""
+        if self._stopping or client is not self.client or not self.connected:
+            return
+        if not hasattr(self, "_s1_read_timers"):
+            self._s1_read_timers = {}
+        previous = self._s1_read_timers.pop(did, None)
+        if previous is not None:
+            previous.cancel()
+        self._s1_read_timers[did] = self.hass.loop.call_later(
+            S1_FIELD_READ_DELAY, self._read_s1_fields, client, did
+        )
+
+    def _read_s1_fields(self, client: mqtt.Client, did: str) -> None:
+        if self._stopping or client is not self.client or not self.connected:
+            return
+        self._s1_read_timers.pop(did, None)
+        pending = self._capture_untagged.get(did)
+        if pending is None and all(
+            field in self.states.get(did, {}) for field in ("d2", "d50", "d52")
+        ):
+            return
+        if pending is not None:
+            pending["individual"] = True
+        # Use the APK getDpState single-property form. Responses may arrive
+        # on ordinary getr, so receive-topic identity is not query identity.
+        for field in ("d2", "d50", "d52"):
+            self._publish_online_probe(did, [field])
 
     def _publish_capture_refresh(self, client: mqtt.Client, did: str) -> bool:
         """Use AIotUtils.searchDevice, as LightBaseActivity does for cloud reads."""
@@ -2158,6 +2234,9 @@ class LeproCoordinator:
     def finish_capture_state(self, did: str, identifier: int) -> None:
         """Discard fragments when Save completes, times out or is cancelled."""
         self._capture_queries.pop((did, identifier), None)
+        handle = self._s1_read_timers.pop(did, None)
+        if handle is not None:
+            handle.cancel()
         pending = self._capture_untagged.pop(did, None)
         if pending is not None:
             _LOGGER.debug(
@@ -2369,9 +2448,9 @@ class LeproCoordinator:
         if pending is None or (pattern is None and brightness is None):
             return
         # The APK's getDpState request has no ID. Only collect its search
-        # replies inside this Save attempt, never values from the state cache,
-        # ordinary status queries, or unsolicited reports.
-        if identifier is not None or topic_kind != "dsr/app/getr":
+        # replies inside this Save attempt, never values from the state cache
+        # or unsolicited reports. Some firmware uses ordinary getr.
+        if identifier is not None or topic_kind not in {"getr", "dsr/app/getr"}:
             pending.update(fields={}, candidate=None)
             return
         fields = pending["fields"]
@@ -2397,7 +2476,10 @@ class LeproCoordinator:
             # fields and require agreement before storing a split pair.
             if self.client and self.connected and pending["reads"] < 3:
                 pending["reads"] += 1
-                self._publish_capture_refresh(self.client, did)
+                if pending.get("individual"):
+                    self._read_s1_fields(self.client, did)
+                else:
+                    self._publish_capture_refresh(self.client, did)
 
     def _schedule_device_updates(self) -> None:
         """Schedule availability updates from the MQTT callback thread."""
@@ -2469,6 +2551,9 @@ class LeproCoordinator:
     async def async_stop(self) -> None:
         """Stop MQTT and clean up temporary certificate files."""
         self._stopping = True
+        for handle in getattr(self, "_s1_read_timers", {}).values():
+            handle.cancel()
+        self._s1_read_timers = {}
         task = getattr(self, "_maintenance_task", None)
         try:
             if task is not None and task is not asyncio.current_task():
