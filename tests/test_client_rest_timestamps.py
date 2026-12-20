@@ -701,6 +701,7 @@ async def _dummy_certs(_info: Any, _key: str, _password: str) -> dict[str, str]:
     "https://api-eu-iot.lepro.com:bad/client.pem",
     "https://api-eu-iot.lepro.com/client.pem#fragment",
     "https://-bad.lepro.com/client.pem",
+    "https://a2e6qc90e2cfr9-ats.iot.us-east-1.amazonaws.com/client.pem",
 ])
 def test_certificate_refuses_unsafe_destinations_before_request(url):
     module = _load_client_module()

@@ -4,6 +4,11 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
+## Unreleased
+
+- Fix startup rejection of AWS IoT brokers returned by Lepro profiles. Keep port 8883, TLS verification and certificate-download restrictions.
+- Preserve endpoint-validation reasons in sanitized logging and distinguish MQTT setup failure stages.
+
 ## v0.2.11-4 prerelease
 
 - Restrict MQTT certificate downloads and every redirect to HTTPS on Lepro subdomains, using port 443. Send account authentication only to the active API origin.

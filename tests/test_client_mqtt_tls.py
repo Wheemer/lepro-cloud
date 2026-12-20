@@ -110,7 +110,12 @@ def _load_client_module() -> Any:
     return module
 
 
-def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection() -> None:
+@pytest.mark.parametrize("host", [
+    "mqtt-eu.lepro.com",
+    # Sanitized endpoint-only evidence from a previously saved Lepro profile.
+    "a2e6qc90e2cfr9-ats.iot.us-east-1.amazonaws.com",
+])
+def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection(host) -> None:
     client_module = _load_client_module()
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
     coordinator.api = types.SimpleNamespace(secret="login-secret")
@@ -120,7 +125,7 @@ def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection() -> Non
     coordinator._stopping = False
 
     coordinator._start_mqtt(
-        {"host": "mqtt-eu.lepro.com", "port": 8883},
+        {"host": host, "port": 8883},
         {
             "root": "root-ca",
             "cert": "client-cert",
@@ -131,6 +136,7 @@ def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection() -> Non
 
     mqtt_client = RecordingMqttClient.last_instance
     assert mqtt_client is not None
+    assert mqtt_client.connected_to == (host, 8883, client_module.MQTT_KEEPALIVE)
     assert mqtt_client.client_id == "lepro-app-login-secret"
     assert mqtt_client.tls_kwargs is not None
     assert mqtt_client.tls_kwargs["keyfile_password"] == "login-secret"
@@ -867,10 +873,49 @@ def test_mqtt_refuses_untrusted_endpoint_before_client_creation(host, port):
     co = module.LeproCoordinator.__new__(module.LeproCoordinator)
     with pytest.raises(module.LeproMqttError) as error:
         co._start_mqtt({"host": host, "port": port}, {})
-    assert error.value.reason == "invalid_mqtt_endpoint"
+    assert error.value.reason == ("invalid_mqtt_port" if host == "mqtt.lepro.com" else "invalid_mqtt_host")
 
 
 @pytest.mark.parametrize("port", [8883, "8883"])
 def test_mqtt_accepts_lepro_tls_endpoint(port):
     module = _load_client_module()
     assert module._validate_mqtt_endpoint({"host": "mqtt-eu.lepro.com", "port": port}) == ("mqtt-eu.lepro.com", 8883)
+
+
+@pytest.mark.parametrize("host", [
+    "endpoint-ats.iot.eu-west-1.amazonaws.com.attacker.invalid",
+    "endpoint-ats.iot.eu-west-1.amazonaws.com/path",
+    "user@endpoint-ats.iot.eu-west-1.amazonaws.com",
+    "bucket.s3.eu-west-1.amazonaws.com",
+    "ec2.eu-west-1.amazonaws.com", "amazonaws.com",
+])
+def test_mqtt_aws_allowlist_rejects_other_services_and_deceptive_hosts(host):
+    module = _load_client_module()
+    with pytest.raises(module.LeproMqttError) as error:
+        module._validate_mqtt_endpoint({"host": host, "port": 8883})
+    assert error.value.reason == "invalid_mqtt_host"
+
+
+@pytest.mark.parametrize("method,reason", [
+    ("tls_set", "mqtt_tls_setup_failed"),
+    ("connect_async", "mqtt_connection_setup_failed"),
+    ("loop_start", "mqtt_loop_start_failed"),
+])
+def test_mqtt_setup_failure_preserves_stage_and_cleans_up(method, reason, monkeypatch):
+    module = _load_client_module()
+    co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    co.api = types.SimpleNamespace(secret="private-login-secret")
+    def fail(*args, **kwargs):
+        raise OSError("private-endpoint-and-certificate-detail")
+    monkeypatch.setattr(RecordingMqttClient, method, fail)
+    with pytest.raises(module.LeproMqttError) as caught:
+        co._start_mqtt(
+            {"host": "a2e6qc90e2cfr9-ats.iot.us-east-1.amazonaws.com", "port": "8883"},
+            {"root": "root", "cert": "cert", "key": "key", "key_password": "password"},
+        )
+    assert caught.value.reason == reason
+    assert "private" not in str(caught.value)
+    assert co.client is None and co.tmp is None
+    tls = RecordingMqttClient.last_instance.tls_kwargs
+    if tls:
+        assert not Path(tls["keyfile"]).exists()
