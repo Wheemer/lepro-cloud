@@ -4,7 +4,7 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
-## Unreleased
+## v0.2.11-4 prerelease
 
 - Restrict MQTT certificate downloads and every redirect to HTTPS on Lepro subdomains, using port 443. Send account authentication only to the active API origin.
 - Reject MQTT broker endpoints outside Lepro subdomains or TLS port 8883 before creating a connection.
@@ -12,6 +12,7 @@ The entries below are historical; use the README for current setup instructions.
 
 ## Current published versions
 
+- [v0.2.11-4 prerelease](docs/releases/v0.2.11-4.md): S1 capture reads, MQTT endpoint validation and documentation updates.
 - [v0.2.11-3 prerelease](docs/releases/v0.2.11-3.md): includes the device-page Play saved effect control. E1-Plus-60 confirmation remains outstanding.
 - [v0.2.10 stable](docs/releases/v0.2.10.md): see the full release notes for product controls, saved effects and connection recovery.
 - [All intervening release notes](docs/releases).
