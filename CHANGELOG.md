@@ -4,7 +4,7 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
-## Unreleased
+## v0.2.11-5 prerelease
 
 - Fix startup rejection of AWS IoT brokers returned by Lepro profiles. Keep port 8883, TLS verification and certificate-download restrictions.
 - Preserve endpoint-validation reasons in sanitized logging and distinguish MQTT setup failure stages.
@@ -16,6 +16,8 @@ The entries below are historical; use the README for current setup instructions.
 - Add bounded individual S1 state reads and ordinary split-reply capture, retaining fresh-brightness confirmation. These changes are covered by simulated regressions; first-save recovery on the affected physical strip is not yet confirmed.
 
 ## Current published versions
+
+- [v0.2.11-5 prerelease](docs/releases/v0.2.11-5.md): corrects AWS IoT startup rejection and preserves safe diagnostic reasons.
 
 - [v0.2.11-4 prerelease](docs/releases/v0.2.11-4.md): S1 capture reads, MQTT endpoint validation and documentation updates.
 - [v0.2.11-3 prerelease](docs/releases/v0.2.11-3.md): includes the device-page Play saved effect control. E1-Plus-60 confirmation remains outstanding.
