@@ -264,7 +264,7 @@ class AppAuthTests(unittest.IsolatedAsyncioTestCase):
         co = client.LeproCoordinator(
             self.hass, SimpleNamespace(data={"region": "europe"}), api=api
         )
-        info = {"host": "broker.invalid", "port": 8883}
+        info = {"host": "mqtt-eu.lepro.com", "port": 8883}
         certs = {"ca": "same-ca", "cert": "same-cert", "key": "same-key"}
         co.connected = True
         co._profile_signature = co._signature(info, certs)
@@ -387,7 +387,7 @@ class AppAuthTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(
                     client,
                     "_mqtt_info",
-                    return_value={"host": "broker.invalid", "port": 8883},
+                    return_value={"host": "mqtt-eu.lepro.com", "port": 8883},
                 ),
                 patch.object(client, "load_mqtt_private_key", return_value="unused"),
             ):

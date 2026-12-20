@@ -463,7 +463,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 api._host = "127.0.0.1"
                 api._session = session
                 api.token = "fixture-token"
-                self.assertEqual(await api.async_text("https://127.0.0.1/cert"), pem)
+                with patch.object(client, "_trusted_lepro_host", return_value=True):
+                    self.assertEqual(await api.async_text("https://127.0.0.1/cert"), pem)
                 self.assertEqual(seen[0]["App-Name"], client.APP_NAME)
                 api.token = None
                 with self.assertRaises(client.LeproApiError):

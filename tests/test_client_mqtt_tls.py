@@ -120,7 +120,7 @@ def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection() -> Non
     coordinator._stopping = False
 
     coordinator._start_mqtt(
-        {"host": "mqtt.example.invalid", "port": 8883},
+        {"host": "mqtt-eu.lepro.com", "port": 8883},
         {
             "root": "root-ca",
             "cert": "client-cert",
@@ -853,3 +853,24 @@ def test_unanswered_plug_is_retried_during_maintenance_without_optimistic_state(
     assert "d1" in json.loads(payload)["d"]
     assert not co.device_available("1")
     assert co.states == {}
+
+
+@pytest.mark.parametrize("host,port", [
+    ("127.0.0.1", 8883), ("localhost", 8883),
+    ("mqtt.lepro.com.attacker.invalid", 8883),
+    ("mqtt.lepro.com", 1883), ("mqtt.lepro.com", True),
+    ("mqtt.lepro.com", 8883.0), ("mqtt.lepro.com", "08883"),
+    ("user@mqtt.lepro.com", 8883), ("mqtt.lepro.com/path", 8883),
+])
+def test_mqtt_refuses_untrusted_endpoint_before_client_creation(host, port):
+    module = _load_client_module()
+    co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    with pytest.raises(module.LeproMqttError) as error:
+        co._start_mqtt({"host": host, "port": port}, {})
+    assert error.value.reason == "invalid_mqtt_endpoint"
+
+
+@pytest.mark.parametrize("port", [8883, "8883"])
+def test_mqtt_accepts_lepro_tls_endpoint(port):
+    module = _load_client_module()
+    assert module._validate_mqtt_endpoint({"host": "mqtt-eu.lepro.com", "port": port}) == ("mqtt-eu.lepro.com", 8883)

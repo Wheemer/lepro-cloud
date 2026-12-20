@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import ssl
 import tempfile
 import threading
@@ -97,6 +98,24 @@ class LeproError(Exception):
 
 class LeproAuthError(LeproError):
     """Authentication failed."""
+
+
+def _trusted_lepro_host(host: str | None) -> bool:
+    """Allow only DNS labels beneath Lepro's production domain, never IPs."""
+    return isinstance(host, str) and bool(
+        re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+lepro\.com", host)
+    )
+
+
+def _validate_mqtt_endpoint(info: Mapping[str, Any]) -> tuple[str, int]:
+    host = info.get("host")
+    port = info.get("port")
+    if not _trusted_lepro_host(host) or type(port) not in (str, int) or str(port) != "8883":
+        raise LeproMqttError(
+            "Lepro MQTT endpoint is not permitted",
+            reason="invalid_mqtt_endpoint",
+        )
+    return host, 8883
 
 
 class LeproApiError(LeproError):
@@ -664,13 +683,25 @@ class LeproApi:
         return [item for item in payload if isinstance(item, dict)]
 
     async def async_text(self, url: str) -> str:
-        """Download certificates, authenticating only the active HTTPS API origin."""
+        """Fetch PEMs over HTTPS from Lepro hosts; revalidate every redirect."""
         status = None
         destination_region = "unknown"
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 for _ in range(6):
                     parsed = urlsplit(url)
+                    if (
+                        parsed.scheme != "https"
+                        or not _trusted_lepro_host(parsed.hostname)
+                        or parsed.port not in (None, 443)
+                        or parsed.username is not None
+                        or parsed.password is not None
+                        or parsed.fragment
+                    ):
+                        raise LeproApiError(
+                            "Lepro certificate destination is not permitted",
+                            reason="invalid_certificate_url",
+                        )
                     trusted = (
                         parsed.scheme == "https"
                         and parsed.hostname == self._host
@@ -1468,6 +1499,7 @@ class LeproCoordinator:
         Paho's network loop. A temporary broker outage must make entities
         unavailable, rather than repeatedly restart discovery and login.
         """
+        host, port = _validate_mqtt_endpoint(info)
         tmp = tempfile.TemporaryDirectory(prefix="lepro_cloud_")
         client: mqtt.Client | None = None
         loop_started = False
@@ -1502,7 +1534,7 @@ class LeproCoordinator:
             client.on_message = _mqtt_callback(self._on_message)
             client.on_subscribe = _mqtt_callback(self._on_subscribe)
             client.on_publish = _mqtt_callback(self._on_publish)
-            client.connect_async(str(info["host"]), int(info["port"]), MQTT_KEEPALIVE)
+            client.connect_async(host, port, MQTT_KEEPALIVE)
             self.client = client
             self.tmp = tmp
             loop_result = client.loop_start()

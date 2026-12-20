@@ -95,3 +95,26 @@ context through log_helpers; never pass exception strings, request bodies,
 tokens, IDs, callback URLs or arbitrary metadata directly to a logger.
 Run the offline redaction and routing regressions with the hash-locked test
 dependencies. Those tests use import stubs and do not instantiate HA.
+
+
+## MQTT endpoint policy
+
+Certificate URLs, including each redirect target, must use HTTPS, port 443
+(or the default port), and a valid DNS name beneath `lepro.com`. Credentials
+in URLs and URL fragments are rejected. Only the active API origin receives
+account authorization headers; other permitted Lepro hosts receive none.
+Inline PEM certificates remain supported.
+
+MQTT brokers must use a valid DNS name beneath `lepro.com` and TLS port 8883.
+The client still verifies TLS certificates and hostnames. This is a domain
+allowlist, not certificate pinning or a claim that every Lepro subdomain is a
+broker. A future vendor endpoint outside this boundary requires an explicit
+reviewed update. There is no insecure fallback.
+
+The offline HTTPS test substitutes a loopback hostname policy only inside its
+fixture; production rejects loopback and arbitrary third-party destinations.
+
+S1 capture tests model combined reads returning only length and individual
+reads returning separate effect fields. These fixtures are not recordings of
+the affected S1 firmware. Passing them verifies acceptance and stale-state
+rejection, not physical-device recovery or automatic favourites import.
