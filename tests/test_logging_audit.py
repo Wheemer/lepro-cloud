@@ -495,3 +495,33 @@ def test_structured_errors_preserve_empty_exception_construction(name):
     assert error.code is None and error.http_status is None
     logs = _load_module("log_helpers")
     assert logs.error_info(error)["reason"] == "no_vendor_code"
+
+
+@pytest.mark.parametrize("reason", [
+    "invalid_mqtt_endpoint", "invalid_mqtt_host", "invalid_mqtt_port",
+    "invalid_certificate_url", "mqtt_certificate_file_failed",
+    "mqtt_client_setup_failed", "mqtt_tls_setup_failed", "mqtt_connection_setup_failed",
+])
+def test_endpoint_and_setup_reasons_survive_safe_logging(reason, caplog):
+    client = _load_module("client")
+    logs = _load_module("log_helpers")
+    error = client.LeproMqttError(PRIVATE, reason=reason)
+    with caplog.at_level(logging.DEBUG):
+        logs.log_failure(logging.getLogger("audit"), logging.DEBUG, "MQTT setup failed", error)
+    assert f"reason={reason}" in caplog.text
+    assert "no_vendor_code" not in caplog.text
+    assert PRIVATE not in caplog.text
+
+
+@pytest.mark.parametrize("info,reason", [
+    ({"host": "private-attacker.invalid", "port": 8883}, "invalid_mqtt_host"),
+    ({"host": "mqtt.lepro.com", "port": 1883}, "invalid_mqtt_port"),
+])
+def test_actual_endpoint_rejection_is_identifiable_without_exposing_endpoint(info, reason):
+    client = _load_module("client")
+    logs = _load_module("log_helpers")
+    with pytest.raises(client.LeproMqttError) as caught:
+        client._validate_mqtt_endpoint(info)
+    details = logs.error_details(caught.value)
+    assert f"reason={reason}" in details
+    assert info["host"] not in details

@@ -107,13 +107,29 @@ def _trusted_lepro_host(host: str | None) -> bool:
     )
 
 
+def _trusted_mqtt_host(host: str | None) -> bool:
+    """Permit Lepro hosts and AWS IoT data endpoints supplied by its profile."""
+    return _trusted_lepro_host(host) or (
+        isinstance(host, str)
+        and bool(re.fullmatch(
+            r"[a-z0-9]+(?:-ats)?\.iot\.[a-z]{2}(?:-[a-z]+)+-[0-9]+\.amazonaws\.com",
+            host,
+        ))
+    )
+
+
 def _validate_mqtt_endpoint(info: Mapping[str, Any]) -> tuple[str, int]:
     host = info.get("host")
     port = info.get("port")
-    if not _trusted_lepro_host(host) or type(port) not in (str, int) or str(port) != "8883":
+    if not _trusted_mqtt_host(host):
         raise LeproMqttError(
-            "Lepro MQTT endpoint is not permitted",
-            reason="invalid_mqtt_endpoint",
+            "Lepro MQTT broker hostname is not permitted",
+            reason="invalid_mqtt_host",
+        )
+    if type(port) not in (str, int) or str(port) != "8883":
+        raise LeproMqttError(
+            "Lepro MQTT broker port is not permitted",
+            reason="invalid_mqtt_port",
         )
     return host, 8883
 
@@ -1503,6 +1519,7 @@ class LeproCoordinator:
         tmp = tempfile.TemporaryDirectory(prefix="lepro_cloud_")
         client: mqtt.Client | None = None
         loop_started = False
+        setup_reason = "mqtt_certificate_file_failed"
         try:
             directory = Path(tmp.name)
             paths = {
@@ -1514,12 +1531,14 @@ class LeproCoordinator:
                 path.write_text(certs[name], encoding="utf-8")
                 path.chmod(0o600)
 
+            setup_reason = "mqtt_client_setup_failed"
             client = mqtt.Client(
                 mqtt.CallbackAPIVersion.VERSION2,
                 # The Android app uses the login secret in its client ID.
                 client_id=f"lepro-app-{self.api.secret}",
                 clean_session=True,
             )
+            setup_reason = "mqtt_tls_setup_failed"
             client.tls_set(
                 ca_certs=str(paths["root"]),
                 certfile=str(paths["cert"]),
@@ -1527,6 +1546,7 @@ class LeproCoordinator:
                 keyfile_password=certs["key_password"],
                 tls_version=ssl.PROTOCOL_TLS_CLIENT,
             )
+            setup_reason = "mqtt_connection_setup_failed"
             client.reconnect_delay_set(min_delay=2, max_delay=300)
             client.on_connect = _mqtt_callback(self._on_connect)
             client.on_connect_fail = _mqtt_callback(self._on_connect_fail)
@@ -1537,6 +1557,7 @@ class LeproCoordinator:
             client.connect_async(host, port, MQTT_KEEPALIVE)
             self.client = client
             self.tmp = tmp
+            setup_reason = "mqtt_loop_start_failed"
             loop_result = client.loop_start()
             if loop_result not in (None, mqtt.MQTT_ERR_SUCCESS):
                 raise LeproMqttError(
@@ -1564,7 +1585,9 @@ class LeproCoordinator:
             )
             if isinstance(err, LeproMqttError):
                 raise
-            raise LeproMqttError("Unable to connect to Lepro MQTT") from None
+            raise LeproMqttError(
+                "Unable to configure Lepro MQTT", reason=setup_reason
+            ) from None
 
         self.tmp = tmp
         self.client = client

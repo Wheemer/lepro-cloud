@@ -105,8 +105,11 @@ in URLs and URL fragments are rejected. Only the active API origin receives
 account authorization headers; other permitted Lepro hosts receive none.
 Inline PEM certificates remain supported.
 
-MQTT brokers must use a valid DNS name beneath `lepro.com` and TLS port 8883.
-The client still verifies TLS certificates and hostnames. This is a domain
+MQTT brokers must use a valid DNS name beneath `lepro.com` or an AWS IoT data
+endpoint (`<endpoint>[-ats].iot.<region>.amazonaws.com`), on TLS port 8883.
+Lepro profiles can supply AWS IoT endpoints. This broker allowance does not
+apply to certificate download URLs.
+The client still verifies TLS certificates and hostnames. This is a provider/domain
 allowlist, not certificate pinning or a claim that every Lepro subdomain is a
 broker. A future vendor endpoint outside this boundary requires an explicit
 reviewed update. There is no insecure fallback.
@@ -118,3 +121,8 @@ S1 capture tests model combined reads returning only length and individual
 reads returning separate effect fields. These fixtures are not recordings of
 the affected S1 firmware. Passing them verifies acceptance and stale-state
 rejection, not physical-device recovery or automatic favourites import.
+
+Startup diagnostics distinguish rejected broker hostnames from rejected ports,
+certificate URL rejection, certificate-file creation, TLS setup, client setup,
+and connection setup. They use fixed reason labels without logging endpoint
+values, certificate content or account credentials.
