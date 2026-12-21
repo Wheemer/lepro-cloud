@@ -4,6 +4,10 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
+## v0.2.12
+
+See the [full release notes](docs/releases/v0.2.12.md) for restored S1 startup reads, effect-save readiness and the supported manual save workflow.
+
 ## v0.2.11
 
 See the [full release notes](docs/releases/v0.2.11.md) for saved-effect playback, startup token recovery, S1 capture changes, endpoint validation and known limitations.
