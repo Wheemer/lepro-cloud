@@ -4,6 +4,10 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
+## v0.2.11
+
+See the [full release notes](docs/releases/v0.2.11.md) for saved-effect playback, startup token recovery, S1 capture changes, endpoint validation and known limitations.
+
 ## v0.2.11-5 prerelease
 
 - Fix startup rejection of AWS IoT brokers returned by Lepro profiles. Keep port 8883, TLS verification and certificate-download restrictions.
@@ -15,7 +19,7 @@ The entries below are historical; use the README for current setup instructions.
 - Reject MQTT broker endpoints outside Lepro subdomains or TLS port 8883 before creating a connection.
 - Add bounded individual S1 state reads and ordinary split-reply capture, retaining fresh-brightness confirmation. These changes are covered by simulated regressions; first-save recovery on the affected physical strip is not yet confirmed.
 
-## Current published versions
+## Release history
 
 - [v0.2.11-5 prerelease](docs/releases/v0.2.11-5.md): corrects AWS IoT startup rejection and preserves safe diagnostic reasons.
 
