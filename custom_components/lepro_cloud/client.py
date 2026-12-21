@@ -833,6 +833,7 @@ class LeproCoordinator:
         self._capture_queries: dict[tuple[str, int], dict[str, Any]] = {}
         self._capture_untagged: dict[str, dict[str, Any]] = {}
         self._s1_read_timers: dict[str, asyncio.TimerHandle] = {}
+        self._s1_start_timers: dict[str, asyncio.TimerHandle] = {}
         self.listeners: set[Callable[[str], None]] = set()
         self.client: mqtt.Client | None = None
         self.tmp: tempfile.TemporaryDirectory[str] | None = None
@@ -1746,7 +1747,31 @@ class LeproCoordinator:
                 pending.discard(mid)
                 if not pending:
                     self._pending_device_subscriptions.pop(did, None)
-                    self._start_device_reads(client, did)
+                    if product_series(self.devices[did]).startswith("S1-"):
+                        self.hass.loop.call_soon_threadsafe(
+                            self._schedule_s1_start, client, did
+                        )
+                    else:
+                        self._start_device_reads(client, did)
+
+    def _schedule_s1_start(self, client: mqtt.Client, did: str) -> None:
+        """Apply the APK's 100 ms subscription-to-status delay on the HA loop."""
+        if self._stopping or client is not self.client or not self.connected:
+            return
+        timers = getattr(self, "_s1_start_timers", {})
+        self._s1_start_timers = timers
+        previous = timers.pop(did, None)
+        if previous is not None:
+            previous.cancel()
+        timers[did] = self.hass.loop.call_later(
+            0.1, self._run_s1_start, client, did
+        )
+
+    def _run_s1_start(self, client: mqtt.Client, did: str) -> None:
+        self._s1_start_timers.pop(did, None)
+        if self._stopping or client is not self.client or not self.connected:
+            return
+        self._start_device_reads(client, did)
 
     def _start_device_reads(self, client: mqtt.Client, did: str) -> None:
         """Read state only once the broker has granted the reply subscriptions."""
@@ -1866,6 +1891,9 @@ class LeproCoordinator:
         if self._stopping or client is not getattr(self, "client", None):
             return
         self._cancel_initial_state_retry()
+        for handle in getattr(self, "_s1_start_timers", {}).values():
+            handle.cancel()
+        self._s1_start_timers = {}
         for handle in getattr(self, "_s1_read_timers", {}).values():
             handle.cancel()
         self._s1_read_timers = {}
@@ -2165,7 +2193,10 @@ class LeproCoordinator:
                             and "d1" not in self.states.get(did, {})
                         ):
                             continue
-                        self._publish_optional_state_query(client, did, datapoint)
+                        if datapoint == "d53" and product_series(self.devices[did]).startswith("S1-"):
+                            self._publish_online_probe(did, ["d53"])
+                        else:
+                            self._publish_optional_state_query(client, did, datapoint)
         except Exception as err:  # noqa: BLE001 - never expose broker/library exception text
             log_failure(
                 _LOGGER,
@@ -2612,6 +2643,9 @@ class LeproCoordinator:
     async def async_stop(self) -> None:
         """Stop MQTT and clean up temporary certificate files."""
         self._stopping = True
+        for handle in getattr(self, "_s1_start_timers", {}).values():
+            handle.cancel()
+        self._s1_start_timers = {}
         for handle in getattr(self, "_s1_read_timers", {}).values():
             handle.cancel()
         self._s1_read_timers = {}

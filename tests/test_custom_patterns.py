@@ -1235,7 +1235,7 @@ def test_s1_startup_and_capture_are_separate_and_capture_stops_on_disconnect(ser
     sent = []
     old = co.client = types.SimpleNamespace(publish=lambda *a, **kw: sent.append(a))
     co._publish_state_query(old, "123")
-    assert len(sent) == 2 and all(topic == "le/123/prp/get" for topic, _ in sent)
+    assert [topic for topic, _ in sent] == ["le/123/prp/get", "le/123/prp/dsr/app/get"]
     assert not handles and not co._s1_read_timers
     # Even a stray fallback callback cannot issue reads without an active Save.
     co._schedule_s1_fallback(old, "123")
