@@ -4,6 +4,10 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
+## v0.2.13-5 prerelease
+
+See the [full release notes](docs/releases/v0.2.13-5.md) for startup context and MQTT routing identity diagnostics.
+
 ## v0.2.13-4 prerelease
 
 See the [full release notes](docs/releases/v0.2.13-4.md) for diagnostic wildcard MQTT subscriptions.
