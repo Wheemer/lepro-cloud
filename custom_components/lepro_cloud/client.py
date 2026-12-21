@@ -2125,10 +2125,6 @@ class LeproCoordinator:
         """Expose queue failure without logging topics or an external traceback."""
         if did in getattr(self, "_pending_device_subscriptions", {}):
             return True
-        if supports_effect_capture(self.devices[did]):
-            queued = self._publish_capture_refresh(client, did)
-            self.hass.loop.call_soon_threadsafe(self._schedule_s1_fallback, client, did)
-            return queued
         try:
             datapoints = self._state_query_datapoints(self.devices[did])
             # The APK's ordinary bulb status request omits d6. Query scene
@@ -2228,8 +2224,11 @@ class LeproCoordinator:
         return None
 
     def _schedule_s1_fallback(self, client: mqtt.Client, did: str) -> None:
-        """Bound the read fallback to this connection and active refresh."""
-        if self._stopping or client is not self.client or not self.connected:
+        """Bound individual reads to this connection and an explicit capture."""
+        if (
+            self._stopping or client is not self.client or not self.connected
+            or did not in self._capture_untagged
+        ):
             return
         if not hasattr(self, "_s1_read_timers"):
             self._s1_read_timers = {}
@@ -2245,12 +2244,9 @@ class LeproCoordinator:
             return
         self._s1_read_timers.pop(did, None)
         pending = self._capture_untagged.get(did)
-        if pending is None and all(
-            field in self.states.get(did, {}) for field in ("d2", "d50", "d52")
-        ):
+        if pending is None:
             return
-        if pending is not None:
-            pending["individual"] = True
+        pending["individual"] = True
         # Use the APK getDpState single-property form. Responses may arrive
         # on ordinary getr, so receive-topic identity is not query identity.
         for field in ("d2", "d50", "d52"):

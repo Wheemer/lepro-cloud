@@ -196,7 +196,11 @@ Use the **Lepro Cloud: Apply shared effect** action to play an effect from a Lep
 
 #### Save an S1 effect in Home Assistant
 
-Play an effect on your S1 strip. Under **Configuration** on the light's device page, enter an **Effect name** and press **Save current effect**. Automations can also use the **Lepro Cloud: Save current effect** action. Home Assistant stores the pattern and brightness reported by the strip. Choose **Name (HA)** in the light's **Effect** dropdown to replay it, or select it under **Saved effect** on the device page and press **Play saved effect**. To remove it, select it there and press **Delete saved effect**.
+To save an app effect, keep Home Assistant connected and the strip online. In the Lepro app, select another effect, then return to the effect you want to save. On the strip's device page, **Effect ready to save** under **Diagnostic** turns **On** when Home Assistant has a complete current pattern and brightness. Its **instructions** attribute explains the next step.
+
+An effect already playing before Home Assistant restarts is not guaranteed to be saveable. If **Effect ready to save** is **Off**, switch away and back in the app; if it is unavailable, wait for the integration to reconnect. Saving will refuse incomplete data rather than combine a new pattern with old brightness. This manual workflow does not automatically import the app's favourites.
+
+Once **Effect ready to save** is **On**, under **Configuration** on the light's device page, enter an **Effect name** and press **Save current effect**. Automations can also use the **Lepro Cloud: Save current effect** action. Home Assistant stores the pattern and brightness reported by the strip. Choose **Name (HA)** in the light's **Effect** dropdown to replay it, or select it under **Saved effect** on the device page and press **Play saved effect**. To remove it, select it there and press **Delete saved effect**.
 
 #### Pattern designer
 

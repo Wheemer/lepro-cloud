@@ -1213,7 +1213,8 @@ def test_s1_restart_capture_individual_reads_with_combined_length_only(
     # combined-read d53/d1 prefix is supported by the reporter's logs.
 
 
-def test_s1_startup_fallback_is_cancelled_on_disconnect_and_ignores_old_client():
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_startup_and_capture_are_separate_and_capture_stops_on_disconnect(series):
     client = _load_module("client")
     handles = []
 
@@ -1230,17 +1231,86 @@ def test_s1_startup_fallback_is_cancelled_on_disconnect_and_ignores_old_client()
         types.SimpleNamespace(loop=loop), None, api=types.SimpleNamespace()
     )
     co.connected = True
-    co.devices["123"] = {"series": "S1-30", "type": 1}
+    co.devices["123"] = {"series": series, "type": 1}
     sent = []
     old = co.client = types.SimpleNamespace(publish=lambda *a, **kw: sent.append(a))
     co._publish_state_query(old, "123")
-    assert len(sent) == 1 and "dsr/app/get" in sent[0][0]
+    assert len(sent) == 2 and all(topic == "le/123/prp/get" for topic, _ in sent)
+    assert not handles and not co._s1_read_timers
+    # Even a stray fallback callback cannot issue reads without an active Save.
+    co._schedule_s1_fallback(old, "123")
+    co._read_s1_fields(old, "123")
+    assert len(sent) == 2 and not handles
+    assert co.request_capture_state("123") is not None
+    assert len(sent) == 3 and sent[-1][0] == "le/123/prp/dsr/app/get"
     assert handles
     co._set_transport_state(old, False)
     assert handles[0].cancelled and not co._s1_read_timers
     co._read_s1_fields(old, "123")
-    assert len(sent) == 1
+    assert len(sent) == 3
     co.client = types.SimpleNamespace()
     co.connected = True
     co._read_s1_fields(old, "123")
-    assert len(sent) == 1
+    assert len(sent) == 3
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_save_readiness_follows_complete_reports_and_rejects_stale_pair(series):
+    client = _load_module("client")
+    sensors = _load_module("binary_sensor")
+    light = _load_module("light")
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.connected = True
+    did = "123"
+    device = {"type": 1, "series": series}
+    co.devices[did] = device
+    co.custom_effects = FakeCustomEffects()
+    sensor = sensors.LeproEffectReadySensor(co, did, device)
+    pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    co._apply_report(did, {"online": 1, "d1": 1, "d2": 2})
+    assert sensor.is_on is False
+    assert "select another effect" in sensor.extra_state_attributes["instructions"]
+    co._apply_report(did, {"d50": pattern})
+    assert sensor.is_on is False
+    # An uncorrelated brightness report must not complete the old fragment.
+    co._apply_report(did, {"d52": 643})
+    assert sensor.is_on is False
+    co._apply_report(did, {"d50": pattern, "d52": 643})
+    assert sensor.is_on is True
+    assert "Enter an Effect name" in sensor.extra_state_attributes["instructions"]
+    asyncio.run(light.async_capture_current_effect(co, did, device, "Pastel"))
+    assert co.custom_effects.effects(did) == {"Pastel": (pattern, 643)}
+    co._apply_report(did, {"d50": pattern.replace("FF0000", "00FF00", 1)})
+    assert sensor.is_on is False
+    co.connected = False
+    assert sensor.available is False
+    assert sensor.is_on is False
+
+
+def test_capture_readiness_sensor_scope_and_listener_cleanup():
+    sensors = _load_module("binary_sensor")
+    co = FakeCoordinator()
+    co.devices = {
+        "s1": {"type": 1, "series": "S1-5"},
+        "bulb": {"type": 1, "series": "BC1"},
+        "plug": {"type": 2, "series": "SW1-5"},
+    }
+    entities = []
+    asyncio.run(sensors.async_setup_entry(
+        FakeHass(), types.SimpleNamespace(runtime_data=co), entities.extend
+    ))
+    ready = [e for e in entities if isinstance(e, sensors.LeproEffectReadySensor)]
+    assert len(entities) == 4
+    assert len(ready) == 1
+    entity = ready[0]
+    assert entity.device_id == "s1"
+    assert entity._attr_unique_id == "lepro_cloud_s1_effect_ready_to_save"
+    assert entity._attr_should_poll is False
+    asyncio.run(entity.async_added_to_hass())
+    for listener in co.listeners:
+        listener("bulb")
+        listener("s1")
+    assert entity.write_count == 1
+    for remove in entity.remove_callbacks:
+        remove()
+    assert not co.listeners

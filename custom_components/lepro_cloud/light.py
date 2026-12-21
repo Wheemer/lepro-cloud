@@ -136,7 +136,9 @@ async def async_capture_current_effect(
     if capture is None:
         raise ServiceValidationError(
             "The S1 strip has not reported a complete effect and brightness. "
-            "Play an effect on the strip and try again."
+            "Wait for the strip to come online. In the Lepro app, select another "
+            "effect, then return to the effect you want to save. Wait until "
+            "Effect ready to save is On before saving."
         )
     pattern, level = capture
     await _save_named_pattern(
