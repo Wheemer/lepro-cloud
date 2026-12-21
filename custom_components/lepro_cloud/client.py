@@ -845,6 +845,31 @@ class LeproCoordinator:
         self._filtered_state_fields = 0
 
     async def async_start(self) -> None:
+        """Retry a rejected startup token once before requiring reauthentication."""
+        try:
+            await self._async_start_once()
+        except LeproAuthError as err:
+            if (
+                err.code != -900
+                or self.entry.data.get("auth_implementation") == DOMAIN
+                or self._stopping
+            ):
+                raise
+            log_failure(
+                _LOGGER,
+                logging.DEBUG,
+                "Lepro startup token rejected; retrying password login once",
+                err,
+                region=getattr(self.api, "region", None),
+            )
+            # Discovery tasks have been cancelled and joined before this point.
+            # Never send the rejected token with the replacement login request.
+            self.api.token = None
+            self.api.secret = None
+            self.api.uid = None
+            await self._async_start_once()
+
+    async def _async_start_once(self) -> None:
         """Authenticate, discover devices, and start MQTT."""
         if self.entry.data.get("auth_implementation") == DOMAIN:
             await self.api.async_restore_session()
