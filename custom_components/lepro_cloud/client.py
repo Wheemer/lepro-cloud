@@ -2176,7 +2176,7 @@ class LeproCoordinator:
             # data separately so strict firmware can still return basic state.
             optional = {"d6"}
             # The APK connection pool leaves length out of the S1 startup
-            # request. Ask for it separately so a strict strip can reply.
+            # request. Ask for length separately so a strict strip can reply.
             if product_series(self.devices[did]).startswith("S1-"):
                 optional.add("d53")
             standard = tuple(dp for dp in datapoints if dp not in optional)
@@ -2194,7 +2194,9 @@ class LeproCoordinator:
                         ):
                             continue
                         if datapoint == "d53" and product_series(self.devices[did]).startswith("S1-"):
-                            self._publish_online_probe(did, ["d53"])
+                            # AIotUtils.getDeviceLength requests power and length
+                            # together. A d53-only reply does not mark the strip online.
+                            self._publish_online_probe(did, ["d1", "d53"])
                         else:
                             self._publish_optional_state_query(client, did, datapoint)
         except Exception as err:  # noqa: BLE001 - never expose broker/library exception text
@@ -2371,7 +2373,12 @@ class LeproCoordinator:
         if did in getattr(self, "_pending_device_subscriptions", {}):
             return
         self._publish_online_probe(did, ["d1"])
-        if product_series(self.devices.get(did, {})) == "BC1":
+        series = product_series(self.devices.get(did, {}))
+        if series.startswith("S1-"):
+            # Keep asking for the APK length pair while the strip is unavailable.
+            # The matching reply includes d1, which is what marks the light online.
+            self._publish_online_probe(did, ["d1", "d53"])
+        if series == "BC1":
             self._publish_power_query(did)
             self._publish_online_probe(
                 did, ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
