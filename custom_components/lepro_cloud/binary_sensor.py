@@ -16,6 +16,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .client import LeproCoordinator
 from .const import DOMAIN
 from .device import device_info, is_supported_device
+from .light import _current_capture
+from .patterns import supports_effect_capture
 from .protocol import DP_ONLINE
 
 
@@ -26,11 +28,13 @@ async def async_setup_entry(
 ) -> None:
     """Set up Lepro Cloud diagnostic binary sensors."""
     coordinator: LeproCoordinator = entry.runtime_data
-    async_add_entities(
-        LeproCloudConnectionSensor(coordinator, did, device)
-        for did, device in coordinator.devices.items()
-        if is_supported_device(device)
-    )
+    entities = []
+    for did, device in coordinator.devices.items():
+        if is_supported_device(device):
+            entities.append(LeproCloudConnectionSensor(coordinator, did, device))
+            if supports_effect_capture(device):
+                entities.append(LeproEffectReadySensor(coordinator, did, device))
+    async_add_entities(entities)
 
 
 class LeproCloudConnectionSensor(BinarySensorEntity):
@@ -76,3 +80,32 @@ class LeproCloudConnectionSensor(BinarySensorEntity):
             return int(value) > 0
         except (TypeError, ValueError):
             return None
+
+
+class LeproEffectReadySensor(LeproCloudConnectionSensor):
+    """Show whether a complete current effect can safely be saved."""
+
+    _attr_name = "Effect ready to save"
+    _attr_device_class = None
+    _attr_icon = "mdi:content-save-check-outline"
+
+    def __init__(self, coordinator, device_id, device) -> None:
+        super().__init__(coordinator, device_id, device)
+        self._attr_unique_id = f"{DOMAIN}_{device_id}_effect_ready_to_save"
+
+    @property
+    def is_on(self) -> bool:
+        return _current_capture(self.coordinator, self.device_id) is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        if not self.coordinator.device_available(self.device_id):
+            instruction = "Wait for the strip to come online."
+        elif self.is_on:
+            instruction = "Enter an Effect name, then press Save current effect."
+        else:
+            instruction = (
+                "In the Lepro app, select another effect, then return to the "
+                "effect you want to save. Wait until Effect ready to save is On."
+            )
+        return {"instructions": instruction}

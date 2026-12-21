@@ -363,7 +363,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 2)
+    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 3)
     topic, payload, qos = mqtt_client.publishes[0]
     assert qos == 0
     request = json.loads(payload)
@@ -372,8 +372,11 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         assert isinstance(request["id"], int)
         assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5"]
     else:
-        assert topic == "le/123/prp/dsr/app/get"
-        assert request == {"d": ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]}
+        assert topic == "le/123/prp/get"
+        assert isinstance(request["id"], int)
+        assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
+        assert json.loads(mqtt_client.publishes[1][1])["d"] == ["d53"]
+        assert not getattr(coordinator, "_s1_read_timers", {})
     expected_probe = (
         '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}'
         if series == "BC1"
@@ -576,7 +579,8 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
     )
     co._expire_command(1)
     assert [topic for topic, _, _ in co.client.publishes] == [
-        "le/123/prp/dsr/app/get",
+        "le/123/prp/get",
+        "le/123/prp/get",
         "le/123/prp/dsr/app/get",
     ]
     assert co.client.publishes[-1][1:] == ('{"d":["d1"]}', 0)

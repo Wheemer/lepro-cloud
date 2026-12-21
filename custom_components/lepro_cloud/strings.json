@@ -56,7 +56,7 @@
     },
     "save_current_effect": {
       "name": "Save current effect",
-      "description": "Save the active effect reported by an S1 strip in Home Assistant.",
+      "description": "Save an S1 effect when Effect ready to save is On. If Off, select another effect in the Lepro app, then return to the desired effect while Home Assistant is connected.",
       "fields": {
         "name": {
           "name": "Effect name",
