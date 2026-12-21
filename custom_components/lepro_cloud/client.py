@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import re
+import secrets
 import ssl
 import tempfile
 import threading
@@ -862,6 +864,62 @@ class LeproCoordinator:
         self._rejected_state_reports = 0
         self._filtered_state_fields = 0
 
+    def _startup_fingerprint(self, value: Any) -> str | None:
+        """Key fingerprints to an unlogged local entry identity, never plain hashes."""
+        if value is None:
+            return None
+        key = self.__dict__.get("_startup_context_key")
+        if key is None:
+            entry_id = getattr(getattr(self, "entry", None), "entry_id", None)
+            key = str(entry_id).encode() if entry_id else secrets.token_bytes(32)
+            self._startup_context_key = key
+        return hmac.new(key, str(value).encode(), hashlib.sha256).hexdigest()[:20]
+
+    def _log_startup_context(self, stage: str, profile=None) -> None:
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        entry = getattr(self, "entry", None)
+        data = getattr(entry, "data", {})
+        configured = data.get("region")
+        override = data.get("region_override", "auto")
+        _LOGGER.debug(
+            "Lepro startup context: stage=%s fingerprint_scope=%s "
+            "configured_region=%s active_region=%s region_override=%s "
+            "account_fingerprint=%s token_present=%s login_secret_present=%s",
+            stage, "entry" if getattr(entry, "entry_id", None) else "startup",
+            safe_region(configured), safe_region(getattr(self.api, "region", None)),
+            "auto" if override == "auto" else safe_region(override),
+            self._startup_fingerprint(getattr(self.api, "uid", None)),
+            bool(getattr(self.api, "token", None)),
+            bool(getattr(self.api, "secret", None)),
+        )
+        if profile is None:
+            return
+        info = profile.get("mqtt")
+        info = info if isinstance(info, dict) else {}
+        profile_uid = profile.get("uid")
+        _LOGGER.debug(
+            "Lepro profile context: account_fingerprint=%s login_account_matches=%s "
+            "broker_fingerprint=%s tls_port=%s root_reference_fingerprint=%s "
+            "certificate_reference_fingerprint=%s devices=%s",
+            self._startup_fingerprint(profile_uid),
+            str(profile_uid) == str(getattr(self.api, "uid", None)) if profile_uid is not None else None,
+            self._startup_fingerprint(info.get("host")),
+            str(info.get("port")) == "8883",
+            self._startup_fingerprint(info.get("root")),
+            self._startup_fingerprint(info.get("cert")), len(self.devices),
+        )
+        for did, device in self.devices.items():
+            _LOGGER.debug(
+                "Lepro discovery context: device=%s device_fingerprint=%s "
+                "source_id_matches_registry=%s home_fingerprint=%s "
+                "family_context_fingerprints=%s",
+                device_index(self.devices, did), self._startup_fingerprint(did),
+                str(device.get("did")) == did,
+                self._startup_fingerprint(device.get("fid")),
+                [self._startup_fingerprint(fid) for fid in device.get("_family_ids", [])],
+            )
+
     async def async_start(self) -> None:
         """Retry a rejected startup token once before requiring reauthentication."""
         try:
@@ -889,12 +947,14 @@ class LeproCoordinator:
 
     async def _async_start_once(self) -> None:
         """Authenticate, discover devices, and start MQTT."""
+        self._log_startup_context("before_auth")
         if self.entry.data.get("auth_implementation") == DOMAIN:
             await self.api.async_restore_session()
         elif not self.api.token or not self.api.secret:
             await self.api.async_login(
                 self.entry.data["username"], self.entry.data["password"]
             )
+        self._log_startup_context("after_auth")
         tasks = [
             asyncio.create_task(self.api.async_profile()),
             asyncio.create_task(self.api.async_devices()),
@@ -911,6 +971,7 @@ class LeproCoordinator:
             for device in devices
             if device.get("did") and is_supported_device(device)
         }
+        self._log_startup_context("discovery_complete", profile)
         await self._load_product_configs()
         await self._load_device_scenes()
         info = _mqtt_info(profile)
@@ -1670,6 +1731,7 @@ class LeproCoordinator:
         lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
         with lock:
             self._mqtt_summaries = {}
+            self._mqtt_route_salt = secrets.token_bytes(32)
             self._mqtt_read_mids = {}
             self._mqtt_early_sends = set()
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
@@ -1824,6 +1886,37 @@ class LeproCoordinator:
             "Lepro MQTT publish sent: mid=%s qos=0 device_receipt=unconfirmed",
             mid if type(mid) is int else None,
         )
+
+    def _log_route_identity(self, did: str, topic: str, direction: str) -> None:
+        """Compare discovery and wire identities without logging either value."""
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            salt = self.__dict__.get("_mqtt_route_salt")
+            if salt is None:
+                salt = self._mqtt_route_salt = secrets.token_bytes(32)
+            parts = topic.split("/")
+            topic_id = parts[1] if len(parts) >= 4 and parts[0] == "le" and parts[2] == "prp" else None
+            device = self.devices.get(did)
+            source = device.get("did") if device is not None else None
+            source = str(source) if source is not None else None
+            def fingerprint(value):
+                return hashlib.sha256(salt + value.encode()).hexdigest()[:16] if value is not None else None
+            _LOGGER.debug(
+                "Lepro MQTT routing identity: device=%s direction=%s "
+                "discovery_id_present=%s registry_matches_discovery=%s "
+                "topic_matches_registry=%s topic_matches_discovery=%s "
+                "topic_device_known=%s discovery_fingerprint=%s topic_fingerprint=%s",
+                device_index(self.devices, did), direction, source is not None,
+                source == did if source is not None else None,
+                topic_id == did, topic_id == source if source is not None else None,
+                topic_id in self.devices, fingerprint(source), fingerprint(topic_id),
+            )
+
+    def _publish_device(self, client, did: str, topic: str, payload: str, *, qos: int):
+        self._log_route_identity(did, topic, "outgoing")
+        return client.publish(topic, payload, qos=qos)
 
     def _mqtt_summary_event(self, did: str, event: str) -> None:
         lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
@@ -2035,6 +2128,7 @@ class LeproCoordinator:
                 self._log_mqtt_receive(message, "unexpected_topic")
                 return
             did = parts[1]
+            self._log_route_identity(did, message.topic, "incoming")
             if did not in self.devices:
                 self._log_mqtt_receive(message, "unknown_device")
                 return
@@ -2255,7 +2349,7 @@ class LeproCoordinator:
             payload = make_get_payload(standard)
             if capture_id is not None:
                 payload["id"] = capture_id
-            result = client.publish(topic_get(did), json.dumps(payload), qos=0)
+            result = self._publish_device(client, did, topic_get(did), json.dumps(payload), qos=0)
             if result is None or result.rc == mqtt.MQTT_ERR_SUCCESS:
                 for datapoint in datapoints:
                     if datapoint in optional and capture_id is None:
@@ -2301,7 +2395,7 @@ class LeproCoordinator:
         if did in getattr(self, "_pending_device_subscriptions", {}):
             return
         try:
-            result = client.publish(
+            result = self._publish_device(client, did,
                 topic_get(did), json.dumps(make_get_payload((datapoint,))), qos=0
             )
         except Exception as err:  # noqa: BLE001 - sanitize transport exception text
@@ -2380,7 +2474,7 @@ class LeproCoordinator:
     def _publish_capture_refresh(self, client: mqtt.Client, did: str) -> bool:
         """Use AIotUtils.searchDevice, as LightBaseActivity does for cloud reads."""
         try:
-            result = client.publish(
+            result = self._publish_device(client, did,
                 topic_online_probe(did),
                 '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
                 qos=0,
@@ -2463,7 +2557,7 @@ class LeproCoordinator:
     def _publish_power_query(self, did: str) -> None:
         """Read power alone on GET as well as the independent search path."""
         try:
-            result = self.client.publish(topic_get(did), '{"d":["d1"]}', qos=0)
+            result = self._publish_device(self.client, did, topic_get(did), '{"d":["d1"]}', qos=0)
         except Exception as err:  # noqa: BLE001 - sanitize transport exception text
             log_failure(_LOGGER, logging.DEBUG, "Lepro power query failed", err)
             return
@@ -2480,7 +2574,7 @@ class LeproCoordinator:
         """Queue one independent read-only request without exposing its topic."""
         try:
             payload = json.dumps({"d": datapoints}, separators=(",", ":"))
-            result = self.client.publish(topic_online_probe(did), payload, qos=0)
+            result = self._publish_device(self.client, did, topic_online_probe(did), payload, qos=0)
         except Exception as err:  # noqa: BLE001 - foreign messages can contain secrets
             log_failure(_LOGGER, logging.DEBUG, "Lepro online probe failed", err)
             return
@@ -2684,7 +2778,7 @@ class LeproCoordinator:
             self._pending_commands[payload["id"]] = (did, time.monotonic())
         message = json.dumps(payload, separators=(",", ":"))
         try:
-            result = self.client.publish(topic_set(did), message, qos=0)
+            result = self._publish_device(self.client, did, topic_set(did), message, qos=0)
         except Exception as err:  # noqa: BLE001 - sanitize third-party errors before HA can log them
             with self._command_lock:
                 self._pending_commands.pop(payload["id"], None)
