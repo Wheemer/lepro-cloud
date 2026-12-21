@@ -120,6 +120,10 @@ def _trusted_mqtt_host(host: str | None) -> bool:
 
 def _validate_mqtt_endpoint(info: Mapping[str, Any]) -> tuple[str, int]:
     host = info.get("host")
+    # DNS names are case-insensitive; one final dot denotes the DNS root.
+    # Do not strip whitespace or multiple dots, which could hide malformed input.
+    if isinstance(host, str):
+        host = host.lower().removesuffix(".")
     port = info.get("port")
     if not _trusted_mqtt_host(host):
         raise LeproMqttError(

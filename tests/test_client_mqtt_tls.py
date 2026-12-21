@@ -923,3 +923,24 @@ def test_mqtt_setup_failure_preserves_stage_and_cleans_up(method, reason, monkey
     tls = RecordingMqttClient.last_instance.tls_kwargs
     if tls:
         assert not Path(tls["keyfile"]).exists()
+
+
+@pytest.mark.parametrize("host,normalized", [
+    ("MQTT-EU.LEPRO.COM", "mqtt-eu.lepro.com"),
+    ("mqtt-eu.lepro.com.", "mqtt-eu.lepro.com"),
+    ("ENDPOINT-ATS.IOT.EU-WEST-1.AMAZONAWS.COM.",
+     "endpoint-ats.iot.eu-west-1.amazonaws.com"),
+])
+def test_mqtt_normalizes_allowed_dns_names(host, normalized):
+    module = _load_client_module()
+    assert module._validate_mqtt_endpoint({"host": host, "port": "8883"}) == (normalized, 8883)
+
+
+@pytest.mark.parametrize("host", [
+    "mqtt-eu.lepro.com..", " mqtt-eu.lepro.com", "mqtt-eu.lepro.com ",
+    "MQTT.LEPRO.COM.ATTACKER.INVALID.", "127.0.0.1.",
+])
+def test_mqtt_dns_normalization_preserves_boundary_checks(host):
+    module = _load_client_module()
+    with pytest.raises(module.LeproMqttError):
+        module._validate_mqtt_endpoint({"host": host, "port": 8883})
