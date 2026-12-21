@@ -60,6 +60,8 @@ def _confirm_subscriptions(coordinator):
     """Deliver successful broker grants for existing connection fixtures."""
     for mid in list(getattr(coordinator, "_subscription_devices", {})):
         coordinator._on_subscribe(coordinator.client, None, mid, [0], None)
+    for did in list(getattr(coordinator, "_s1_start_timers", {})):
+        coordinator._run_s1_start(coordinator.client, did)
 
 
 class RecordingMqttClient:
@@ -580,7 +582,7 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
     co._expire_command(1)
     assert [topic for topic, _, _ in co.client.publishes] == [
         "le/123/prp/get",
-        "le/123/prp/get",
+        "le/123/prp/dsr/app/get",
         "le/123/prp/dsr/app/get",
     ]
     assert co.client.publishes[-1][1:] == ('{"d":["d1"]}', 0)
@@ -944,3 +946,33 @@ def test_mqtt_dns_normalization_preserves_boundary_checks(host):
     module = _load_client_module()
     with pytest.raises(module.LeproMqttError):
         module._validate_mqtt_endpoint({"host": host, "port": 8883})
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_subscription_delay_and_disconnect_cancel(series):
+    _, co = _subscription_coordinator()
+    co.devices = {"123": {"type": 1, "series": series}}
+    scheduled = []
+    def later(delay, callback, *args):
+        handle = types.SimpleNamespace(cancelled=False)
+        handle.cancel = lambda: setattr(handle, "cancelled", True)
+        scheduled.append((delay, callback, args, handle))
+        return handle
+    co.hass.loop.call_later = later
+    co._on_connect(co.client, None, None, 0, None)
+    for mid in list(co._subscription_devices):
+        co._on_subscribe(co.client, None, mid, [0], None)
+    assert co.client.publishes == []
+    delay, callback, args, handle = scheduled[-1]
+    assert delay == 0.1
+    callback(*args)
+    sent = co.client.publishes
+    assert json.loads(sent[0][1])["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
+    assert sent[1] == ("le/123/prp/dsr/app/get", '{"d":["d53"]}', 0)
+    co._schedule_s1_start(co.client, "123")
+    handle = scheduled[-1][3]
+    co._set_transport_state(co.client, False)
+    assert handle.cancelled
+    count = len(sent)
+    scheduled[-1][1](*scheduled[-1][2])
+    assert len(sent) == count
