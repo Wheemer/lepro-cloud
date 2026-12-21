@@ -4,6 +4,10 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
+## v0.2.13-2 prerelease
+
+See the [full release notes](docs/releases/v0.2.13-2.md) for the corrected S1 power-and-length request and recovery coverage.
+
 ## v0.2.13-1 prerelease
 
 See the [full release notes](docs/releases/v0.2.13-1.md) for S1 startup timing, length-query routing, endpoint compatibility and integration categories.
