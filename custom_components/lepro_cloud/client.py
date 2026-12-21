@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import paho.mqtt.client as mqtt
 from aiohttp import ClientError
@@ -708,7 +708,7 @@ class LeproApi:
         destination_region = "unknown"
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
-                for _ in range(6):
+                for hop in range(6):
                     parsed = urlsplit(url)
                     if (
                         parsed.scheme != "https"
@@ -722,6 +722,19 @@ class LeproApi:
                             "Lepro certificate destination is not permitted",
                             reason="invalid_certificate_url",
                         )
+                    if hop == 0:
+                        # The APK's API interceptor routes the initial profile
+                        # certificate URL through the active regional API host.
+                        # Validate the supplied URL first; redirects retain their
+                        # own destination and are checked on the next iteration.
+                        if not _trusted_lepro_host(self._host):
+                            raise LeproApiError(
+                                "Lepro regional certificate host is not permitted",
+                                reason="invalid_certificate_url",
+                            )
+                        url = urlunsplit(("https", self._host, parsed.path,
+                                          parsed.query, ""))
+                        parsed = urlsplit(url)
                     trusted = (
                         parsed.scheme == "https"
                         and parsed.hostname == self._host

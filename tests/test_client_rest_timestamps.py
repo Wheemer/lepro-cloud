@@ -712,7 +712,7 @@ def test_certificate_refuses_unsafe_destinations_before_request(url):
     assert session.requests == []
 
 
-def test_certificate_download_authenticates_only_the_active_api_origin():
+def test_certificate_initial_download_routes_to_active_api_origin():
     module = _load_client_module()
     session = RecordingSession([FakeResponse("PEM"), FakeResponse("PEM")])
     api = _api(module, session)
@@ -720,7 +720,9 @@ def test_certificate_download_authenticates_only_the_active_api_origin():
     for host in ("api-eu-iot.lepro.com", "static.lepro.com"):
         assert asyncio.run(api.async_text(f"https://{host}/client.pem")) == "PEM"
     assert session.requests[0]["headers"]["Authorization"] == "Bearer test-token"
-    assert session.requests[1]["headers"] == {}
+    assert session.requests[1]["headers"]["Authorization"] == "Bearer test-token"
+    assert all(request["url"] == "https://api-eu-iot.lepro.com/client.pem"
+               for request in session.requests)
 
 
 @pytest.mark.parametrize("location", ["http://static.lepro.com/cert", "https://attacker.invalid/cert", "//127.0.0.1/cert"])
@@ -1046,3 +1048,19 @@ def test_startup_joins_cancelled_discovery_before_relogin():
         assert caught.value.code == -203
         co.api.async_login.assert_awaited_once()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("source", ["api-na-iot.lepro.com", "static.lepro.com"])
+def test_certificate_regional_routing_preserves_encoded_path_and_query(source):
+    module = _load_client_module()
+    session = RecordingSession([FakeResponse("PEM")])
+    api = _api(module, session)
+    api.token = "test-token"
+    assert asyncio.run(api.async_text(
+        f"https://{source}/certs/a%2Fb.pem?signature=a%2Bb&version=2"
+    )) == "PEM"
+    request = session.requests[0]
+    assert request["url"] == (
+        "https://api-eu-iot.lepro.com/certs/a%2Fb.pem?signature=a%2Bb&version=2"
+    )
+    assert request["headers"]["Authorization"] == "Bearer test-token"
