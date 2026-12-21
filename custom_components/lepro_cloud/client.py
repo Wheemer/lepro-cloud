@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import re
@@ -863,6 +864,62 @@ class LeproCoordinator:
         self._rejected_state_reports = 0
         self._filtered_state_fields = 0
 
+    def _startup_fingerprint(self, value: Any) -> str | None:
+        """Key fingerprints to an unlogged local entry identity, never plain hashes."""
+        if value is None:
+            return None
+        key = self.__dict__.get("_startup_context_key")
+        if key is None:
+            entry_id = getattr(getattr(self, "entry", None), "entry_id", None)
+            key = str(entry_id).encode() if entry_id else secrets.token_bytes(32)
+            self._startup_context_key = key
+        return hmac.new(key, str(value).encode(), hashlib.sha256).hexdigest()[:20]
+
+    def _log_startup_context(self, stage: str, profile=None) -> None:
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        entry = getattr(self, "entry", None)
+        data = getattr(entry, "data", {})
+        configured = data.get("region")
+        override = data.get("region_override", "auto")
+        _LOGGER.debug(
+            "Lepro startup context: stage=%s fingerprint_scope=%s "
+            "configured_region=%s active_region=%s region_override=%s "
+            "account_fingerprint=%s token_present=%s login_secret_present=%s",
+            stage, "entry" if getattr(entry, "entry_id", None) else "startup",
+            safe_region(configured), safe_region(getattr(self.api, "region", None)),
+            "auto" if override == "auto" else safe_region(override),
+            self._startup_fingerprint(getattr(self.api, "uid", None)),
+            bool(getattr(self.api, "token", None)),
+            bool(getattr(self.api, "secret", None)),
+        )
+        if profile is None:
+            return
+        info = profile.get("mqtt")
+        info = info if isinstance(info, dict) else {}
+        profile_uid = profile.get("uid")
+        _LOGGER.debug(
+            "Lepro profile context: account_fingerprint=%s login_account_matches=%s "
+            "broker_fingerprint=%s tls_port=%s root_reference_fingerprint=%s "
+            "certificate_reference_fingerprint=%s devices=%s",
+            self._startup_fingerprint(profile_uid),
+            str(profile_uid) == str(getattr(self.api, "uid", None)) if profile_uid is not None else None,
+            self._startup_fingerprint(info.get("host")),
+            str(info.get("port")) == "8883",
+            self._startup_fingerprint(info.get("root")),
+            self._startup_fingerprint(info.get("cert")), len(self.devices),
+        )
+        for did, device in self.devices.items():
+            _LOGGER.debug(
+                "Lepro discovery context: device=%s device_fingerprint=%s "
+                "source_id_matches_registry=%s home_fingerprint=%s "
+                "family_context_fingerprints=%s",
+                device_index(self.devices, did), self._startup_fingerprint(did),
+                str(device.get("did")) == did,
+                self._startup_fingerprint(device.get("fid")),
+                [self._startup_fingerprint(fid) for fid in device.get("_family_ids", [])],
+            )
+
     async def async_start(self) -> None:
         """Retry a rejected startup token once before requiring reauthentication."""
         try:
@@ -890,12 +947,14 @@ class LeproCoordinator:
 
     async def _async_start_once(self) -> None:
         """Authenticate, discover devices, and start MQTT."""
+        self._log_startup_context("before_auth")
         if self.entry.data.get("auth_implementation") == DOMAIN:
             await self.api.async_restore_session()
         elif not self.api.token or not self.api.secret:
             await self.api.async_login(
                 self.entry.data["username"], self.entry.data["password"]
             )
+        self._log_startup_context("after_auth")
         tasks = [
             asyncio.create_task(self.api.async_profile()),
             asyncio.create_task(self.api.async_devices()),
@@ -912,6 +971,7 @@ class LeproCoordinator:
             for device in devices
             if device.get("did") and is_supported_device(device)
         }
+        self._log_startup_context("discovery_complete", profile)
         await self._load_product_configs()
         await self._load_device_scenes()
         info = _mqtt_info(profile)

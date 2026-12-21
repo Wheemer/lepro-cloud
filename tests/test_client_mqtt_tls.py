@@ -1080,3 +1080,42 @@ def test_routing_diagnostics_compare_discovery_and_wire_without_identifiers(sour
     old_salt = co._mqtt_route_salt
     co._on_connect(co.client, None, None, 0, None)
     assert co._mqtt_route_salt != old_salt
+
+
+
+def test_startup_context_is_comparable_and_redacted(caplog):
+    module, co = _subscription_coordinator()
+    co.entry = types.SimpleNamespace(entry_id="local-private-key", data={"region": "europe"})
+    co.api = types.SimpleNamespace(uid="private-account", token="private-token", secret="private-secret", region="europe")
+    co.devices = {"private-device": {"did": "private-device", "fid": "private-home", "_family_ids": ["private-home"]}}
+    profile = {"uid": "private-account", "mqtt": {"host": "private-broker", "port": "8883", "root": "private-root", "cert": "private-certificate"}}
+    with caplog.at_level(logging.DEBUG):
+        co._log_startup_context("discovery_complete", profile)
+    for value in ["local-private-key", "private-account", "private-token", "private-secret", "private-device", "private-home", "private-broker", "private-root", "private-certificate"]:
+        assert value not in caplog.text
+    assert "login_account_matches=True" in caplog.text
+    assert "source_id_matches_registry=True" in caplog.text
+    other = module.LeproCoordinator(None, co.entry, api=co.api)
+    assert other._startup_fingerprint("private-device") == co._startup_fingerprint("private-device")
+    other.entry = types.SimpleNamespace(entry_id="another-local-key")
+    other.__dict__.pop("_startup_context_key")
+    assert other._startup_fingerprint("private-device") != co._startup_fingerprint("private-device")
+
+
+@pytest.mark.parametrize("uid,expected", [(None, "None"), ("another-private-account", "False")])
+def test_startup_context_reports_missing_or_mismatched_profile_identity(uid, expected, caplog):
+    _, co = _subscription_coordinator()
+    co.api = types.SimpleNamespace(uid="private-login-account")
+    with caplog.at_level(logging.DEBUG):
+        co._log_startup_context("discovery_complete", {"uid": uid})
+    assert f"login_account_matches={expected}" in caplog.text
+    assert "private-login-account" not in caplog.text
+    assert "another-private-account" not in caplog.text
+
+
+def test_startup_context_does_no_fingerprinting_when_debug_disabled(caplog):
+    _, co = _subscription_coordinator()
+    with caplog.at_level(logging.INFO):
+        co._log_startup_context("before_auth")
+    assert "_startup_context_key" not in co.__dict__
+    assert "Lepro startup context" not in caplog.text
