@@ -1213,7 +1213,8 @@ def test_s1_restart_capture_individual_reads_with_combined_length_only(
     # combined-read d53/d1 prefix is supported by the reporter's logs.
 
 
-def test_s1_startup_fallback_is_cancelled_on_disconnect_and_ignores_old_client():
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_startup_and_capture_are_separate_and_capture_stops_on_disconnect(series):
     client = _load_module("client")
     handles = []
 
@@ -1230,17 +1231,24 @@ def test_s1_startup_fallback_is_cancelled_on_disconnect_and_ignores_old_client()
         types.SimpleNamespace(loop=loop), None, api=types.SimpleNamespace()
     )
     co.connected = True
-    co.devices["123"] = {"series": "S1-30", "type": 1}
+    co.devices["123"] = {"series": series, "type": 1}
     sent = []
     old = co.client = types.SimpleNamespace(publish=lambda *a, **kw: sent.append(a))
     co._publish_state_query(old, "123")
-    assert len(sent) == 1 and "dsr/app/get" in sent[0][0]
+    assert len(sent) == 2 and all(topic == "le/123/prp/get" for topic, _ in sent)
+    assert not handles and not co._s1_read_timers
+    # Even a stray fallback callback cannot issue reads without an active Save.
+    co._schedule_s1_fallback(old, "123")
+    co._read_s1_fields(old, "123")
+    assert len(sent) == 2 and not handles
+    assert co.request_capture_state("123") is not None
+    assert len(sent) == 3 and sent[-1][0] == "le/123/prp/dsr/app/get"
     assert handles
     co._set_transport_state(old, False)
     assert handles[0].cancelled and not co._s1_read_timers
     co._read_s1_fields(old, "123")
-    assert len(sent) == 1
+    assert len(sent) == 3
     co.client = types.SimpleNamespace()
     co.connected = True
     co._read_s1_fields(old, "123")
-    assert len(sent) == 1
+    assert len(sent) == 3
