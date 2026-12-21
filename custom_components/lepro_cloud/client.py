@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import ssl
 import tempfile
 import threading
@@ -1670,6 +1671,7 @@ class LeproCoordinator:
         lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
         with lock:
             self._mqtt_summaries = {}
+            self._mqtt_route_salt = secrets.token_bytes(32)
             self._mqtt_read_mids = {}
             self._mqtt_early_sends = set()
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
@@ -1824,6 +1826,37 @@ class LeproCoordinator:
             "Lepro MQTT publish sent: mid=%s qos=0 device_receipt=unconfirmed",
             mid if type(mid) is int else None,
         )
+
+    def _log_route_identity(self, did: str, topic: str, direction: str) -> None:
+        """Compare discovery and wire identities without logging either value."""
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            salt = self.__dict__.get("_mqtt_route_salt")
+            if salt is None:
+                salt = self._mqtt_route_salt = secrets.token_bytes(32)
+            parts = topic.split("/")
+            topic_id = parts[1] if len(parts) >= 4 and parts[0] == "le" and parts[2] == "prp" else None
+            device = self.devices.get(did)
+            source = device.get("did") if device is not None else None
+            source = str(source) if source is not None else None
+            def fingerprint(value):
+                return hashlib.sha256(salt + value.encode()).hexdigest()[:16] if value is not None else None
+            _LOGGER.debug(
+                "Lepro MQTT routing identity: device=%s direction=%s "
+                "discovery_id_present=%s registry_matches_discovery=%s "
+                "topic_matches_registry=%s topic_matches_discovery=%s "
+                "topic_device_known=%s discovery_fingerprint=%s topic_fingerprint=%s",
+                device_index(self.devices, did), direction, source is not None,
+                source == did if source is not None else None,
+                topic_id == did, topic_id == source if source is not None else None,
+                topic_id in self.devices, fingerprint(source), fingerprint(topic_id),
+            )
+
+    def _publish_device(self, client, did: str, topic: str, payload: str, *, qos: int):
+        self._log_route_identity(did, topic, "outgoing")
+        return client.publish(topic, payload, qos=qos)
 
     def _mqtt_summary_event(self, did: str, event: str) -> None:
         lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
@@ -2035,6 +2068,7 @@ class LeproCoordinator:
                 self._log_mqtt_receive(message, "unexpected_topic")
                 return
             did = parts[1]
+            self._log_route_identity(did, message.topic, "incoming")
             if did not in self.devices:
                 self._log_mqtt_receive(message, "unknown_device")
                 return
@@ -2255,7 +2289,7 @@ class LeproCoordinator:
             payload = make_get_payload(standard)
             if capture_id is not None:
                 payload["id"] = capture_id
-            result = client.publish(topic_get(did), json.dumps(payload), qos=0)
+            result = self._publish_device(client, did, topic_get(did), json.dumps(payload), qos=0)
             if result is None or result.rc == mqtt.MQTT_ERR_SUCCESS:
                 for datapoint in datapoints:
                     if datapoint in optional and capture_id is None:
@@ -2301,7 +2335,7 @@ class LeproCoordinator:
         if did in getattr(self, "_pending_device_subscriptions", {}):
             return
         try:
-            result = client.publish(
+            result = self._publish_device(client, did,
                 topic_get(did), json.dumps(make_get_payload((datapoint,))), qos=0
             )
         except Exception as err:  # noqa: BLE001 - sanitize transport exception text
@@ -2380,7 +2414,7 @@ class LeproCoordinator:
     def _publish_capture_refresh(self, client: mqtt.Client, did: str) -> bool:
         """Use AIotUtils.searchDevice, as LightBaseActivity does for cloud reads."""
         try:
-            result = client.publish(
+            result = self._publish_device(client, did,
                 topic_online_probe(did),
                 '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
                 qos=0,
@@ -2463,7 +2497,7 @@ class LeproCoordinator:
     def _publish_power_query(self, did: str) -> None:
         """Read power alone on GET as well as the independent search path."""
         try:
-            result = self.client.publish(topic_get(did), '{"d":["d1"]}', qos=0)
+            result = self._publish_device(self.client, did, topic_get(did), '{"d":["d1"]}', qos=0)
         except Exception as err:  # noqa: BLE001 - sanitize transport exception text
             log_failure(_LOGGER, logging.DEBUG, "Lepro power query failed", err)
             return
@@ -2480,7 +2514,7 @@ class LeproCoordinator:
         """Queue one independent read-only request without exposing its topic."""
         try:
             payload = json.dumps({"d": datapoints}, separators=(",", ":"))
-            result = self.client.publish(topic_online_probe(did), payload, qos=0)
+            result = self._publish_device(self.client, did, topic_online_probe(did), payload, qos=0)
         except Exception as err:  # noqa: BLE001 - foreign messages can contain secrets
             log_failure(_LOGGER, logging.DEBUG, "Lepro online probe failed", err)
             return
@@ -2684,7 +2718,7 @@ class LeproCoordinator:
             self._pending_commands[payload["id"]] = (did, time.monotonic())
         message = json.dumps(payload, separators=(",", ":"))
         try:
-            result = self.client.publish(topic_set(did), message, qos=0)
+            result = self._publish_device(self.client, did, topic_set(did), message, qos=0)
         except Exception as err:  # noqa: BLE001 - sanitize third-party errors before HA can log them
             with self._command_lock:
                 self._pending_commands.pop(payload["id"], None)

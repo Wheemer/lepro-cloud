@@ -1061,3 +1061,22 @@ def test_diagnostic_wildcard_is_debug_only_and_does_not_apply_unknown_state(debu
         assert "request_echo=False" in caplog.text
         assert "state_applied=False" in caplog.text
         assert "recognized_datapoints=['d1']" in caplog.text
+
+
+@pytest.mark.parametrize("source,topic_id,matches", [
+    ("private-device", "private-device", True),
+    ("different-source", "private-device", False),
+    ("private-device", "wrong-topic", False),
+])
+def test_routing_diagnostics_compare_discovery_and_wire_without_identifiers(source, topic_id, matches, caplog):
+    _, co = _subscription_coordinator()
+    co.devices = {"private-device": {"did": source, "series": "S1-30", "type": 1}}
+    with caplog.at_level(logging.DEBUG):
+        co._log_route_identity("private-device", f"le/{topic_id}/prp/get", "outgoing")
+    assert f"topic_matches_discovery={matches}" in caplog.text
+    for value in ["private-device", "different-source", "wrong-topic"]:
+        assert value not in caplog.text
+    assert "discovery_fingerprint=" in caplog.text
+    old_salt = co._mqtt_route_salt
+    co._on_connect(co.client, None, None, 0, None)
+    assert co._mqtt_route_salt != old_salt
