@@ -1667,6 +1667,11 @@ class LeproCoordinator:
             safe_region(getattr(getattr(self, "api", None), "region", None)),
             len(self.devices),
         )
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            self._mqtt_summaries = {}
+            self._mqtt_read_mids = {}
+            self._mqtt_early_sends = set()
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
         # Paho invokes SUBACK callbacks after on_connect returns. Keep reads
         # behind each device's complete subscription set, including reconnects.
@@ -1742,6 +1747,7 @@ class LeproCoordinator:
             self._request_refresh()
             return
         if did is not None:
+            self._mqtt_summary_event(did, "subscriptions_acked")
             pending = self._pending_device_subscriptions.get(did)
             if pending is not None:
                 pending.discard(mid)
@@ -1799,14 +1805,56 @@ class LeproCoordinator:
         """QoS 0 completion means socket send, not broker/device acknowledgement."""
         if self._stopping or client is not self.client:
             return
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            did = self.__dict__.setdefault("_mqtt_read_mids", {}).pop(mid, None)
+            if did is None:
+                early = self.__dict__.setdefault("_mqtt_early_sends", set())
+                if len(early) >= 2048:
+                    early.clear()
+                early.add(mid)
+            else:
+                self._mqtt_summary_event(did, "socket_sends")
         _LOGGER.debug(
             "Lepro MQTT publish sent: mid=%s qos=0 device_receipt=unconfirmed",
             mid if type(mid) is int else None,
         )
 
+    def _mqtt_summary_event(self, did: str, event: str) -> None:
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            summaries = self.__dict__.setdefault("_mqtt_summaries", {})
+            counts = summaries.setdefault(did, dict.fromkeys(
+                ("subscriptions_acked", "reads_queued", "socket_sends", "replies_received"), 0
+            ))
+            if event in counts:
+                counts[event] += 1
+            snapshot = dict(counts)
+        _LOGGER.debug(
+            "Lepro MQTT device summary: device=%s subscriptions_acked=%s "
+            "reads_queued=%s socket_sends=%s replies_received=%s "
+            "device_receipt=unconfirmed",
+            device_index(self.devices, did), snapshot["subscriptions_acked"],
+            snapshot["reads_queued"], snapshot["socket_sends"],
+            snapshot["replies_received"],
+        )
+
     def _log_read_publish(self, did: str, kind: str, result: Any) -> None:
         """Correlate local sends without exposing a device ID or topic."""
         mid = getattr(result, "mid", None)
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            self._mqtt_summary_event(did, "reads_queued")
+            if type(mid) is int:
+                early = self.__dict__.setdefault("_mqtt_early_sends", set())
+                if mid in early:
+                    early.remove(mid)
+                    self._mqtt_summary_event(did, "socket_sends")
+                else:
+                    pending = self.__dict__.setdefault("_mqtt_read_mids", {})
+                    if len(pending) >= 2048:
+                        pending.clear()
+                    pending[mid] = did
         _LOGGER.debug(
             "Lepro MQTT read queued: device=%s request=%s mid=%s qos=0",
             device_index(self.devices, did),
@@ -1837,6 +1885,8 @@ class LeproCoordinator:
             self._set_transport_state(client, False)
             self._request_refresh()
             return
+        for did in self.devices:
+            self._mqtt_summary_event(did, "snapshot")
         missing = self._devices_missing_initial_state()
         if not missing:
             return
@@ -1986,6 +2036,7 @@ class LeproCoordinator:
             if message.topic not in subscription_topics(did):
                 self._log_mqtt_receive(message, "unexpected_topic")
                 return
+            self._mqtt_summary_event(did, "replies_received")
             topic_kind = "/".join(
                 parts[3:]
             )  # Already matched a fixed subscription suffix.
@@ -2242,6 +2293,9 @@ class LeproCoordinator:
                 "Lepro optional state query rejected: code=%s", safe_code(result.rc)
             )
 
+        else:
+            self._log_read_publish(did, "optional_state", result)
+
     def _query_device(self, did: str) -> None:
         if self.client and self.connected and did in self.devices:
             self._publish_state_query(self.client, did)
@@ -2318,6 +2372,7 @@ class LeproCoordinator:
                 "Lepro capture state query rejected: code=%s", safe_code(result.rc)
             )
             return False
+        self._log_read_publish(did, "capture", result)
         _LOGGER.debug(
             "Lepro capture state query queued: device=%s datapoints=%s",
             device_index(self.devices, did),

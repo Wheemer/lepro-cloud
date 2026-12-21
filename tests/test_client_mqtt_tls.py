@@ -1004,3 +1004,37 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     count = len(sent)
     scheduled[-1][1](*scheduled[-1][2])
     assert len(sent) == count
+
+
+@pytest.mark.parametrize("early", [False, True])
+def test_mqtt_summary_correlates_socket_send_without_payloads(early, caplog):
+    _, co = _subscription_coordinator()
+    co.devices = {"private-device-id": {"series": "S1-30", "type": 1}}
+    co.connected = True
+    co.api.secret = "private-account-secret"
+    did = "private-device-id"
+    with caplog.at_level(logging.DEBUG):
+        co._mqtt_summary_event(did, "subscriptions_acked")
+        if early:
+            co._on_publish(co.client, None, 17, None, None)
+        co._log_read_publish(did, "state", types.SimpleNamespace(mid=17))
+        if not early:
+            co._on_publish(co.client, None, 17, None, None)
+        co._on_message(co.client, None, types.SimpleNamespace(
+            topic=f"le/{did}/prp/getr", payload=b'{"d":{"d53":30}}'
+        ))
+    assert co._mqtt_summaries[did] == {
+        "subscriptions_acked": 1, "reads_queued": 1,
+        "socket_sends": 1, "replies_received": 1,
+    }
+    assert not co.device_available(did)
+    assert "private-device-id" not in caplog.text
+    assert "private-account-secret" not in caplog.text
+    assert "device_receipt=unconfirmed" in caplog.text
+    assert "subscriptions_acked=1 reads_queued=1 socket_sends=1 replies_received=1" in caplog.text
+    co._on_publish(object(), None, 18, None, None)
+    assert co._mqtt_summaries[did]["socket_sends"] == 1
+    co._on_connect(co.client, None, None, 0, None)
+    assert co._mqtt_summaries == {}
+    assert co._mqtt_read_mids == {}
+    assert co._mqtt_early_sends == set()
