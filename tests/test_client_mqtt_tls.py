@@ -1038,3 +1038,26 @@ def test_mqtt_summary_correlates_socket_send_without_payloads(early, caplog):
     assert co._mqtt_summaries == {}
     assert co._mqtt_read_mids == {}
     assert co._mqtt_early_sends == set()
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_diagnostic_wildcard_is_debug_only_and_does_not_apply_unknown_state(debug, caplog):
+    _, co = _subscription_coordinator()
+    co.devices = {"private-device": {"series": "S1-30", "type": 1}}
+    with caplog.at_level(logging.DEBUG if debug else logging.INFO):
+        co._on_connect(co.client, None, None, 0, None)
+        assert (("le/private-device/prp/#", 0) in co.client.subscriptions) is debug
+        co._on_message(co.client, None, types.SimpleNamespace(
+            topic="le/private-device/prp/private-secret/reply",
+            payload=b'{"d":{"d1":1,"token":"private-payload"}}',
+        ))
+    assert co.states.get("private-device", {}) == {}
+    assert not co.device_available("private-device")
+    assert ("Lepro MQTT diagnostic route" in caplog.text) is debug
+    assert "private-secret" not in caplog.text
+    assert "private-payload" not in caplog.text
+    assert "private-device" not in caplog.text
+    if debug:
+        assert "request_echo=False" in caplog.text
+        assert "state_applied=False" in caplog.text
+        assert "recognized_datapoints=['d1']" in caplog.text

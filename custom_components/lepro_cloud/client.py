@@ -1687,6 +1687,11 @@ class LeproCoordinator:
                 if result is not None and result[0] == mqtt.MQTT_ERR_SUCCESS:
                     self._subscription_devices[result[1]] = did
                     self._pending_device_subscriptions[did].add(result[1])
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                self._check_subscription(
+                    client.subscribe(f"le/{did}/prp/#", qos=0),
+                    did=did, kind="diagnostic_wildcard",
+                )
         secret = getattr(getattr(self, "api", None), "secret", None)
         if secret:
             self._check_subscription(
@@ -2035,6 +2040,22 @@ class LeproCoordinator:
                 return
             if message.topic not in subscription_topics(did):
                 self._log_mqtt_receive(message, "unexpected_topic")
+                if _LOGGER.isEnabledFor(logging.DEBUG):
+                    suffix = "/".join(parts[3:])
+                    state = payload.get("d")
+                    # A fingerprint groups unknown routes without disclosing
+                    # arbitrary topic segments or raw payload values.
+                    _LOGGER.debug(
+                        "Lepro MQTT diagnostic route: device=%s route_fingerprint=%s "
+                        "route_depth=%s request_echo=%s payload_bytes=%s "
+                        "recognized_datapoints=%s state_applied=False",
+                        device_index(self.devices, did),
+                        hashlib.sha256(suffix.encode()).hexdigest()[:16],
+                        len(parts) - 3,
+                        suffix in {"get", "set", "dsr/app/get"},
+                        len(message.payload),
+                        state_fields(_validated_state(state)) if isinstance(state, dict) else [],
+                    )
                 return
             self._mqtt_summary_event(did, "replies_received")
             topic_kind = "/".join(
