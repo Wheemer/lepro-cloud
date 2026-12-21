@@ -945,3 +945,104 @@ def test_scene_loader_preserves_valid_records_from_mixed_vendor_page():
     api._request = request
     device = {"did": "strip", "fid": "home"}
     assert asyncio.run(api.async_device_scenes(device)) == [favourite]
+
+
+@pytest.mark.parametrize("stage", ["login", "profile", "devices"])
+@pytest.mark.parametrize("code,repeats", [(-900, False), (-900, True), (-203, False)])
+def test_startup_token_retry_is_bounded_and_replaces_rejected_session(stage, code, repeats):
+    from unittest.mock import AsyncMock
+    module = _load_client_module()
+
+    async def run():
+        calls = []
+        attempts = 0
+        co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+        co.entry = types.SimpleNamespace(data={"username": "user", "password": "password"})
+        co._stopping = False
+        co.api = types.SimpleNamespace(token=None, secret=None, uid=None, region="europe")
+        async def login(username, password):
+            nonlocal attempts
+            assert co.api.token is None and co.api.secret is None and co.api.uid is None
+            attempts += 1
+            calls.append("login")
+            if stage == "login" and (attempts == 1 or repeats):
+                raise module.LeproAuthError("private", code=code, http_status=401)
+            co.api.token = f"token-{attempts}"
+            co.api.secret = f"secret-{attempts}"
+            co.api.uid = "uid"
+        async def read(which):
+            calls.append(which)
+            if which == stage and (attempts == 1 or repeats):
+                raise module.LeproAuthError("private", code=code, http_status=401)
+            if which == "devices":
+                return []
+            return {"mqtt": {"host": "mqtt.lepro.com", "port": 8883, "root": "root", "cert": "cert"}}
+        co.api.async_login = login
+        co.api.async_profile = lambda: read("profile")
+        co.api.async_devices = lambda: read("devices")
+        co._load_product_configs = AsyncMock()
+        co._load_device_scenes = AsyncMock()
+        co._resolve_certs = AsyncMock(return_value={})
+        co._async_start_mqtt = AsyncMock()
+        co._maintain_session = AsyncMock()
+        co.hass = types.SimpleNamespace(
+            async_add_executor_job=AsyncMock(return_value="key"),
+            async_create_background_task=lambda coro, name: asyncio.create_task(coro),
+        )
+        if code == -900 and not repeats:
+            await co.async_start()
+            assert attempts == 2
+            co._async_start_mqtt.assert_awaited_once()
+            assert co._mqtt_secret == "secret-2"
+            await co._maintenance_task
+        else:
+            with pytest.raises(module.LeproAuthError):
+                await co.async_start()
+            assert attempts == (2 if code == -900 else 1)
+            co._async_start_mqtt.assert_not_awaited()
+    asyncio.run(run())
+
+
+def test_legacy_app_startup_does_not_attempt_password_retry():
+    from unittest.mock import AsyncMock
+    module = _load_client_module()
+    co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    co.entry = types.SimpleNamespace(data={"auth_implementation": module.DOMAIN})
+    co._stopping = False
+    co.api = types.SimpleNamespace(async_restore_session=AsyncMock(side_effect=module.LeproAuthError("private", code=-900)))
+    with pytest.raises(module.LeproAuthError):
+        asyncio.run(co.async_start())
+    assert co.api.async_restore_session.await_count == 1
+
+
+def test_startup_joins_cancelled_discovery_before_relogin():
+    from unittest.mock import AsyncMock
+    module = _load_client_module()
+    async def run():
+        co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+        co.entry = types.SimpleNamespace(data={"username": "user", "password": "password"})
+        co._stopping = False
+        co.api = types.SimpleNamespace(token="cached-token", secret="cached-secret", uid="uid", region="europe")
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+        async def profile():
+            await started.wait()
+            raise module.LeproAuthError("private", code=-900)
+        async def devices():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        async def login(*args):
+            assert cancelled.is_set()
+            assert co.api.token is None
+            raise module.LeproAuthError("private", code=-203)
+        co.api.async_profile = profile
+        co.api.async_devices = devices
+        co.api.async_login = AsyncMock(side_effect=login)
+        with pytest.raises(module.LeproAuthError) as caught:
+            await co.async_start()
+        assert caught.value.code == -203
+        co.api.async_login.assert_awaited_once()
+    asyncio.run(run())
