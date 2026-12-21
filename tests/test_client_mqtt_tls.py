@@ -365,7 +365,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 3)
+    assert len(mqtt_client.publishes) == 4
     topic, payload, qos = mqtt_client.publishes[0]
     assert qos == 0
     request = json.loads(payload)
@@ -377,14 +377,26 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         assert topic == "le/123/prp/get"
         assert isinstance(request["id"], int)
         assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-        assert json.loads(mqtt_client.publishes[1][1])["d"] == ["d53"]
+        assert mqtt_client.publishes[1] == (
+            "le/123/prp/dsr/app/get",
+            '{"d":["d1","d53"]}',
+            0,
+        )
         assert not getattr(coordinator, "_s1_read_timers", {})
     expected_probe = (
         '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}'
         if series == "BC1"
         else '{"d":["d1"]}'
     )
-    assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+    if series == "BC1":
+        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+    else:
+        assert mqtt_client.publishes[-2] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+        assert mqtt_client.publishes[-1] == (
+            "le/123/prp/dsr/app/get",
+            '{"d":["d1","d53"]}',
+            0,
+        )
 
     coordinator._on_message(
         mqtt_client,
@@ -394,19 +406,27 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     assert not coordinator.device_available("123")
     coordinator._state_query_retries = 0
     coordinator._retry_missing_state(mqtt_client, 1)
-    assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+    if series == "BC1":
+        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+    else:
+        assert mqtt_client.publishes[-1] == (
+            "le/123/prp/dsr/app/get",
+            '{"d":["d1","d53"]}',
+            0,
+        )
 
-    # A power reply to the read-only probe makes the light available.
+    # The APK length reply includes power, which marks the strip online.
     assert not coordinator.device_available("123")
     coordinator._on_message(
         mqtt_client,
         None,
         types.SimpleNamespace(
-            topic="le/123/prp/dsr/app/getr", payload=b'{"d":{"d1":0}}'
+            topic="le/123/prp/dsr/app/getr", payload=b'{"d":{"d1":1,"d53":30}}'
         ),
     )
     assert coordinator.device_available("123")
-    assert coordinator.states["123"]["d1"] == 0
+    assert coordinator.states["123"]["d1"] == 1
+    assert coordinator.states["123"]["d53"] == 30
 
 
 def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> None:
@@ -584,8 +604,10 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
         "le/123/prp/get",
         "le/123/prp/dsr/app/get",
         "le/123/prp/dsr/app/get",
+        "le/123/prp/dsr/app/get",
     ]
-    assert co.client.publishes[-1][1:] == ('{"d":["d1"]}', 0)
+    assert co.client.publishes[-2][1:] == ('{"d":["d1"]}', 0)
+    assert co.client.publishes[-1][1:] == ('{"d":["d1","d53"]}', 0)
 
 
 @pytest.mark.parametrize("power", [None, 0, 1])
@@ -667,7 +689,12 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     )
     co._probe_unavailable_lights()
     assert co.client.publishes[0] == ("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)
-    assert co.client.publishes[1][0] == "le/103/prp/get"
+    assert co.client.publishes[1] == (
+        "le/102/prp/dsr/app/get",
+        '{"d":["d1","d53"]}',
+        0,
+    )
+    assert co.client.publishes[2][0] == "le/103/prp/get"
     co._on_message(
         co.client,
         None,
@@ -678,7 +705,7 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 3
+    assert len(co.client.publishes) == 4
     assert co.client.publishes[-1][0] == "le/103/prp/get"
 
 
@@ -968,7 +995,8 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     callback(*args)
     sent = co.client.publishes
     assert json.loads(sent[0][1])["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-    assert sent[1] == ("le/123/prp/dsr/app/get", '{"d":["d53"]}', 0)
+    assert sent[1] == ("le/123/prp/dsr/app/get", '{"d":["d1","d53"]}', 0)
+    assert sent[-1] == ("le/123/prp/dsr/app/get", '{"d":["d1","d53"]}', 0)
     co._schedule_s1_start(co.client, "123")
     handle = scheduled[-1][3]
     co._set_transport_state(co.client, False)
