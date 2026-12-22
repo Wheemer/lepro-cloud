@@ -754,7 +754,13 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     if kind == 1:
                         writer.write(b"\x20\x02\x00\x00")
                     elif kind == 8:
-                        writer.write(b"\x90\x03" + body[:2] + b"\x00")
+                        offset = 2
+                        grants = 0
+                        while offset < len(body):
+                            length = int.from_bytes(body[offset : offset + 2], "big")
+                            offset += 2 + length + 1
+                            grants += 1
+                        writer.write(bytes([0x90, 2 + grants]) + body[:2] + bytes(grants))
                     elif kind == 12:
                         writer.write(b"\xd0\x00")
                     elif kind == 3:
@@ -771,7 +777,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                                 frame(
                                     topic + "r",
                                     {
-                                        "id": data["id"],
+                                        **({"id": data["id"]} if "id" in data else {}),
                                         "c": 200,  # d-bearing envelope is still state.
                                         "d": reported,
                                     },
