@@ -397,8 +397,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         assert 0 <= request["id"] < 1_000_000_000
         assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
         assert payload == (
-            '{"id":%d,"d":["online","d1","d2","d3","d4","d5","d50","d52"]}'
-            % request["id"]
+            f'{{"id":{request["id"]},"d":["online","d1","d2","d3","d4","d5","d50","d52"]}}'
         )
         assert not getattr(coordinator, "_s1_read_timers", {})
         assert mqtt_client.publishes[1] == (
@@ -1185,8 +1184,7 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     assert isinstance(request["id"], int)
     assert 0 <= request["id"] < 1_000_000_000
     assert sent[0][1] == (
-        '{"id":%d,"d":["online","d1","d2","d3","d4","d5","d50","d52"]}'
-        % request["id"]
+        f'{{"id":{request["id"]},"d":["online","d1","d2","d3","d4","d5","d50","d52"]}}'
     )
     assert " " not in sent[0][1]
     assert sent[0][0] == "le/123/prp/get"

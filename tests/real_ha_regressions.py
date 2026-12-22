@@ -2039,7 +2039,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         self.assertFalse(self.co.connected)
 
-    async def test_bulb_startup_query_adds_state_for_builtin_presets(self):
+    async def test_bulb_startup_query_matches_apk_pool_and_home_reads(self):
         for series in ("B1", "SE1"):
             self.broker.messages.clear()
             self.co.devices = {
@@ -2055,7 +2055,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 if topic.endswith("/get")
             ]
             self.assertEqual([query["d"] for query in queries], [
-                ["online", "d1", "d2", "d3", "d4", "d5"], ["d6"],
+                ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"],
             ])
 
     async def test_initial_query_failure_marks_transport_unready(self):
