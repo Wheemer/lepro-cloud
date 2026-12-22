@@ -2542,6 +2542,11 @@ class LeproCoordinator:
             return
         self._publish_online_probe(did, ["d1"])
         series = product_series(self.devices.get(did, {}))
+        # These S1 strips answered single-property GETs on prp/get.
+        # The working build became available only after a getr d1 reply.
+        # Search-topic d1 probes have not produced that reply.
+        if series.startswith("S1-") and self.client:
+            self._publish_optional_state_query(self.client, did, "d1")
         if series == "BC1":
             self._publish_power_query(did)
             self._publish_online_probe(
