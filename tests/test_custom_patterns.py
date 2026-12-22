@@ -1235,24 +1235,24 @@ def test_s1_startup_and_capture_are_separate_and_capture_stops_on_disconnect(ser
     sent = []
     old = co.client = types.SimpleNamespace(publish=lambda *a, **kw: sent.append(a))
     co._publish_state_query(old, "123")
-    assert [topic for topic, _ in sent] == ["le/123/prp/get", "le/123/prp/get"]
-    assert json.loads(sent[1][1])["d"] == ["d53"]
+    assert [topic for topic, _ in sent] == ["le/123/prp/get"]
+    assert json.loads(sent[0][1])["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
     assert not handles and not co._s1_read_timers
     # Even a stray fallback callback cannot issue reads without an active Save.
     co._schedule_s1_fallback(old, "123")
     co._read_s1_fields(old, "123")
-    assert len(sent) == 2 and not handles
+    assert len(sent) == 1 and not handles
     assert co.request_capture_state("123") is not None
-    assert len(sent) == 3 and sent[-1][0] == "le/123/prp/dsr/app/get"
+    assert len(sent) == 2 and sent[-1][0] == "le/123/prp/dsr/app/get"
     assert handles
     co._set_transport_state(old, False)
     assert handles[0].cancelled and not co._s1_read_timers
     co._read_s1_fields(old, "123")
-    assert len(sent) == 3
+    assert len(sent) == 2
     co.client = types.SimpleNamespace()
     co.connected = True
     co._read_s1_fields(old, "123")
-    assert len(sent) == 3
+    assert len(sent) == 2
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
