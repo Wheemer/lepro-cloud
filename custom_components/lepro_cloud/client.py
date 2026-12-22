@@ -1233,6 +1233,12 @@ class LeproCoordinator:
                 if missing_power:
                     self._query_device(did)
                 self._probe_online(did)
+                # APK dealDpValue calls searchDevice after a status reply with online==0.
+                if (
+                    product_series(device).startswith("S1-")
+                    and str(self.states.get(did, {}).get(DP_ONLINE, "")) == "0"
+                ):
+                    self._search_device(did)
                 continue
             last_report = getattr(self, "_last_report_at", {}).get(did)
             last_query = self._last_health_query_at.get(did)
@@ -1992,8 +1998,14 @@ class LeproCoordinator:
         for did in missing:
             self._query_device(did)
             device = self.devices[did]
-            if is_light(device) and product_series(device) == "BC1":
+            series = product_series(device)
+            if is_light(device) and series == "BC1":
                 self._probe_online(did)
+            elif is_light(device) and series.startswith("S1-"):
+                # APK home list and network restore refresh online with getOnline.
+                self._probe_online(did)
+                if str(self.states.get(did, {}).get(DP_ONLINE, "")) == "0":
+                    self._search_device(did)
         if attempt < 2:
             self._initial_state_timer = self.hass.loop.call_later(
                 REQUEST_TIMEOUT, self._retry_missing_state, client, attempt + 1
@@ -2211,6 +2223,7 @@ class LeproCoordinator:
                         did,
                         clean,
                         identifier,
+                        topic_kind,
                     )
                 else:
                     self.hass.loop.call_soon_threadsafe(
@@ -2526,6 +2539,21 @@ class LeproCoordinator:
                 )
             ):
                 self._probe_online(did)
+                if (
+                    product_series(device).startswith("S1-")
+                    and str(self.states.get(did, {}).get(DP_ONLINE, "")) == "0"
+                ):
+                    self._search_device(did)
+
+    def _search_device(self, did: str) -> None:
+        """Use the APK searchDevice read after an offline status reply."""
+        if did in getattr(self, "_pending_device_subscriptions", {}):
+            return
+        if not self.client or not self.connected or did not in self.devices:
+            return
+        self._publish_online_probe(
+            did, ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
+        )
 
     def _probe_online(self, did: str) -> None:
         """Use the APK's power probe and BC1's full recovery request."""
@@ -2633,6 +2661,14 @@ class LeproCoordinator:
         self._notify(did)
         if first_bc1_power and self.client and self.connected:
             self._publish_optional_state_query(self.client, did, "d6")
+        # APK dealDpValue ignores ordinary getr here and calls searchDevice
+        # when a status reply on rpt, setr, or dsr/app/getr has online==0.
+        if (
+            topic_kind in {"rpt", "setr", "dsr/app/getr"}
+            and str(state.get(DP_ONLINE, "")) == "0"
+            and is_light(self.devices.get(did, {}))
+        ):
+            self._search_device(did)
 
     def _devices_missing_initial_state(self) -> set[str]:
         """Keep querying BC1 power even after a scene reply proves connectivity."""

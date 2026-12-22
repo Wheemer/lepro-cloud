@@ -397,10 +397,11 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
             0,
         )
     else:
-        retry_state = json.loads(mqtt_client.publishes[-1][1])
-        assert mqtt_client.publishes[-1][0] == "le/123/prp/get"
+        retry_publishes = mqtt_client.publishes[1:]
+        retry_state = json.loads(retry_publishes[0][1])
+        assert retry_publishes[0][0] == "le/123/prp/get"
         assert retry_state["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-        assert all(not topic.endswith("/dsr/app/get") for topic, _, _ in mqtt_client.publishes)
+        assert retry_publishes[1] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
 
     # A power reply on getr is what marked the strip online on v0.2.11-2.
     assert not coordinator.device_available("123")
@@ -677,7 +678,12 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     )
     co._probe_unavailable_lights()
     assert co.client.publishes[0] == ("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)
-    assert co.client.publishes[1][0] == "le/103/prp/get"
+    assert co.client.publishes[1] == (
+        "le/102/prp/dsr/app/get",
+        '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
+        0,
+    )
+    assert co.client.publishes[2][0] == "le/103/prp/get"
     co._on_message(
         co.client,
         None,
@@ -688,7 +694,7 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 3
+    assert len(co.client.publishes) == 4
     assert co.client.publishes[-1][0] == "le/103/prp/get"
 
 
@@ -789,6 +795,74 @@ def test_s1_apk_online_probe_reply_marks_strip_available(series, power):
     assert co.states["123"]["d1"] == power
     assert co.device_available("123")
     assert "123" not in co._devices_missing_initial_state()
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize(
+    ("topic", "expect_search"),
+    [
+        ("le/123/prp/rpt", True),
+        ("le/123/prp/setr", True),
+        ("le/123/prp/dsr/app/getr", True),
+        ("le/123/prp/getr", False),
+    ],
+)
+def test_s1_offline_status_uses_apk_search_device(series, topic, expect_search):
+    module = _load_client_module()
+    co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.devices = {"123": {"series": series, "type": 1}}
+    co.client = RecordingMqttClient()
+    co.connected = True
+    co.hass = types.SimpleNamespace(
+        loop=types.SimpleNamespace(
+            call_soon_threadsafe=lambda fn, *args: fn(*args),
+            call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+        )
+    )
+    co._schedule_device_updates = lambda: None
+    co._on_message(
+        co.client,
+        None,
+        types.SimpleNamespace(
+            topic=topic, payload=b'{"d":{"online":0,"d1":1}}'
+        ),
+    )
+    search = (
+        "le/123/prp/dsr/app/get",
+        '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
+        0,
+    )
+    assert (search in co.client.publishes) is expect_search
+    assert not co.device_available("123")
+
+
+def test_unavailable_s1_command_timeout_searches_after_offline_status():
+    module = _load_client_module()
+    co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    co.client = RecordingMqttClient()
+    co.devices = {"123": {"did": "123", "type": 1, "series": "S1-5"}}
+    co.states = {"123": {"online": 0}}
+    co._fresh = {"123"}
+    co._stopping = False
+    co.connected = True
+    co._command_lock = threading.Lock()
+    co._pending_commands = {1: ("123", 0)}
+    co.hass = types.SimpleNamespace(
+        loop=types.SimpleNamespace(
+            call_soon_threadsafe=lambda f, *a: f(*a),
+            call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+        )
+    )
+    co._expire_command(1)
+    assert [topic for topic, _, _ in co.client.publishes] == [
+        "le/123/prp/get",
+        "le/123/prp/dsr/app/get",
+        "le/123/prp/dsr/app/get",
+    ]
+    assert co.client.publishes[1][1] == '{"d":["d1"]}'
+    assert co.client.publishes[2][1] == (
+        '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}'
+    )
 
 
 def _subscription_coordinator():
