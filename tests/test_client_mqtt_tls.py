@@ -1169,7 +1169,7 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     assert co.client.publishes == []
     s1_timers = [item for item in scheduled if item[0] in (0.1, 0.2)]
     assert [item[0] for item in s1_timers] == [0.2, 0.1]
-    delay, callback, args, handle = s1_timers[1]
+    delay, callback, args, _handle = s1_timers[1]
     assert delay == 0.1
     callback(*args)
     sent = co.client.publishes
@@ -1179,7 +1179,7 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     assert " " not in sent[0][1]
     assert sent[0][0] == "le/123/prp/get"
     assert len(sent) == 1
-    subscribe_delay, subscribe_callback, subscribe_args, subscribe_handle = s1_timers[0]
+    subscribe_delay, subscribe_callback, subscribe_args, _subscribe_handle = s1_timers[0]
     assert subscribe_delay == 0.2
     subscribe_callback(*subscribe_args)
     assert co.client.subscriptions == [
