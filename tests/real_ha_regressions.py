@@ -2042,6 +2042,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def test_bulb_startup_query_matches_apk_pool_and_home_reads(self):
         for series in ("B1", "SE1"):
             self.broker.messages.clear()
+            self.broker.subscriptions.clear()
             self.co.devices = {
                 "123": {"did": "123", "type": 1, "series": series, "scenes": []}
             }
