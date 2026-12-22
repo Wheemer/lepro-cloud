@@ -333,64 +333,35 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hass.states.get(sensor_id).state, "off")
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
-    async def test_missing_first_se1_reply_is_retried_without_any_set(self):
-        fixture = json.loads(
-            (Path(__file__).parent / "fixtures/se1_upgrade.json").read_text()
-        )
-        did = fixture["device"]["did"]
-        self.co.devices = {did: dict(fixture["device"])}
-        published = self.broker.publish
-
-        def drop_first(topic, payload, qos=0):
-            result = published(topic, payload, qos)
-            if json.loads(payload)["d"] != ["d6"] and len(self.broker.messages) == 3:
-                self.co._on_message(
-                    self.broker,
-                    None,
-                    SimpleNamespace(
-                        topic=f"le/{did}/prp/getr",
-                        payload=json.dumps(fixture["report"]).encode(),
-                    ),
-                )
-            return result
-
-        self.broker.publish = drop_first
-        with patch.object(client, "REQUEST_TIMEOUT", 0.01):
-            self.co._on_connect(self.broker, None, None, 0, None)
-            _confirm_subscriptions(self.co)
-            await self.hass.async_block_till_done()
-            self.assertFalse(self.co.device_available(did))
-            async with asyncio.timeout(2):
-                while not self.co.device_available(did):
-                    await asyncio.sleep(0.001)
-            await self.hass.async_block_till_done()
-            self.assertTrue(self.co.device_available(did))
-            self.assertEqual(len(self.broker.messages), 4)
-            self.assertTrue(
-                all(topic.endswith("/get") for topic, _ in self.broker.messages)
-            )
-            self.assertIsNone(self.co._initial_state_timer)
-
-    async def test_missing_state_retries_are_bounded_and_unload_cancels_them(self):
+    async def test_se1_pool_does_not_invent_periodic_state_reads(self):
         self.co.devices = {"123": {"did": "123", "type": 1, "series": "SE1"}}
         with patch.object(client, "REQUEST_TIMEOUT", 0.005):
             self.co._on_connect(self.broker, None, None, 0, None)
             _confirm_subscriptions(self.co)
-            async with asyncio.timeout(2):
-                while len(self.broker.messages) < 6:
-                    await asyncio.sleep(0.001)
-            await self.hass.async_block_till_done()
-            self.assertEqual(len(self.broker.messages), 6)
-            self.assertEqual(self.co._state_query_retries, 2)
+            await asyncio.sleep(0.05)
+            self.assertFalse(self.co.device_available("123"))
+            self.assertEqual(
+                [payload["d"] for _, payload in self.broker.messages],
+                [["online", "d1", "d2", "d3", "d4", "d5"], ["d1"]],
+            )
+            self.assertEqual(self.co._state_query_retries, 0)
             self.assertIsNone(self.co._initial_state_timer)
-        self.co._on_connect(self.broker, None, None, 0, None)
-        _confirm_subscriptions(self.co)
-        await self.hass.async_block_till_done()
-        handle = self.co._initial_state_timer
-        self.assertIsNotNone(handle)
-        await self.co.async_stop()
-        self.assertTrue(handle.cancelled())
-        self.assertIsNone(self.co._initial_state_timer)
+            self.assertTrue(all(topic.endswith("/get") for topic, _ in self.broker.messages))
+
+    async def test_bc1_compatibility_recovery_continues_until_power_and_unload_cancels(self):
+        self.co.devices = {"123": {"did": "123", "type": 1, "series": "BC1"}}
+        with patch.object(client, "REQUEST_TIMEOUT", 0.005):
+            self.co._on_connect(self.broker, None, None, 0, None)
+            _confirm_subscriptions(self.co)
+            async with asyncio.timeout(2):
+                while self.co._state_query_retries < 2:
+                    await asyncio.sleep(0.001)
+            self.assertTrue(all(topic.endswith("/get") for topic, _ in self.broker.messages))
+            handle = self.co._initial_state_timer
+            self.assertIsNotNone(handle)
+            await self.co.async_stop()
+            self.assertTrue(handle.cancelled())
+            self.assertIsNone(self.co._initial_state_timer)
 
     async def test_data_envelopes_and_c_only_responses_have_separate_dispatch(self):
         self.co.devices = {"123": {"did": "123", "type": 1, "series": "SE1"}}
@@ -2035,7 +2006,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         self.assertFalse(self.co.connected)
 
-    async def test_bulb_startup_query_adds_state_for_builtin_presets(self):
+    async def test_bulb_startup_uses_pool_and_home_reads_without_invented_d6(self):
         for series in ("B1", "SE1"):
             self.broker.messages.clear()
             self.co.devices = {
@@ -2051,7 +2022,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 if topic.endswith("/get")
             ]
             self.assertEqual([query["d"] for query in queries], [
-                ["online", "d1", "d2", "d3", "d4", "d5"], ["d6"],
+                ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"],
             ])
 
     async def test_initial_query_failure_marks_transport_unready(self):
@@ -2059,7 +2030,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.co.connected = False
         self.co._on_connect(self.broker, None, None, 0, None)
         _confirm_subscriptions(self.co)
-        await self.hass.async_block_till_done()
+        async with asyncio.timeout(2):
+            await self.co._refresh_requested.wait()
         self.assertFalse(self.co.connected)
         self.assertTrue(self.co._refresh_requested.is_set())
 
@@ -2202,8 +2174,9 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 await entity.async_turn_on(brightness=128)
                 values = self.broker.messages[-1][1]["d"]
                 with self.subTest(picker=picker, mode=mode):
-                    self.assertEqual(values["d2"], mode)
-                    self.assertIn(dp, values)
+                    native_rgb = picker in {"rgb", "diy2"} and mode in {0, 1}
+                    self.assertEqual(values["d2"], 2 if native_rgb else mode)
+                    self.assertIn("d52" if native_rgb else dp, values)
 
     async def test_apk_negative_auth_codes_and_non_auth_failures(self):
         for code in (-202, -203, -204, -205, -900, -904, -905, -100):
@@ -2450,7 +2423,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_brightness_preserves_all_work_modes_with_cached_color(self):
-        for mode, dp in ((0, "d3"), (1, "d5"), (2, "d52"), (3, "d52"), (5, "d52")):
+        for mode in (0, 1, 2, 3, 5):
             self.co.states["lamp"] = {
                 "d1": 1,
                 "d2": mode,
@@ -2466,8 +2439,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             await entity.async_turn_on(brightness=128)
             values = self.broker.messages[-1][1]["d"]
             with self.subTest(mode=mode):
-                self.assertEqual(values["d2"], mode)
-                self.assertIn(dp, values)
+                self.assertEqual(values["d2"], 2 if mode in {0, 1} else mode)
+                self.assertIn("d52", values)
                 self.assertEqual(self.co.states["lamp"]["d2"], mode)
 
     async def test_p1_writer_values_and_no_optimistic_confirmation(self):

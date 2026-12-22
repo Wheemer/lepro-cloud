@@ -276,10 +276,6 @@ def test_search_reply_does_not_take_the_ordinary_getr_inference_branch(suffix, a
 
 
 def test_apk_explicit_reconnect_cap_overrides_library_default():
-    from custom_components.lepro_cloud.client import (
-        MQTT_RECONNECT_MAX_DELAY,
-        MQTT_RECONNECT_MIN_DELAY,
-    )
-
-    assert MQTT_RECONNECT_MIN_DELAY == 1
-    assert MQTT_RECONNECT_MAX_DELAY == 30
+    client = _load_client_module()
+    assert client.MQTT_RECONNECT_MIN_DELAY == 1
+    assert client.MQTT_RECONNECT_MAX_DELAY == 30
