@@ -1,0 +1,315 @@
+0000: move-object/from16 v0, v18
+0004: move-object/from16 v1, v19
+0008: const/4 v2, 1
+000a: const/4 v3, 4
+000c: const-string v4, "PG1"
+0010: const/4 v5, 0
+0012: if-eqz v1, +204h
+0016: if-nez v20, +00eh
+001a: invoke-virtual/range v19, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getDeviceId()Ljava/lang/String;
+0020: move-result-object v6
+0022: iget-object v7, v0, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->V0 Ljava/lang/String;
+0026: invoke-static v6, v7, Lkotlin/jvm/internal/Intrinsics;->areEqual(Ljava/lang/Object; Ljava/lang/Object;)Z
+002c: move-result v6
+002e: if-eqz v6, +1f6h
+0032: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+0038: move-result-object v6
+003a: invoke-virtual v6, Lcom/lepro/lamp/ui/base/LightBaseActivity;->Y1()Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;
+0040: move-result-object v6
+0042: invoke-virtual v6, Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;->getSeries()Ljava/lang/String;
+0048: move-result-object v6
+004a: invoke-virtual v6, Ljava/lang/String;->hashCode()I
+0050: move-result v7
+0052: sparse-switch v7, +000023fh
+0058: goto/16 +0e8h
+005c: const-string v2, "E1-90"
+0060: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+0066: move-result v2
+0068: if-nez v2, +0a2h
+006c: goto/16 +0deh
+0070: const-string v2, "E1-60"
+0074: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+007a: move-result v2
+007c: if-nez v2, +098h
+0080: goto/16 +0d4h
+0084: const-string v2, "E1-30"
+0088: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+008e: move-result v2
+0090: if-nez v2, +08eh
+0094: goto/16 +0cah
+0098: const-string v2, "ZB1"
+009c: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+00a2: move-result v2
+00a4: if-nez v2, +004h
+00a8: goto/16 +0c0h
+00ac: invoke-virtual/range v19, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_length()I
+00b2: move-result v9
+00b4: sget-object v2, Lcom/lepro/base/utils/LogUtil;->INSTANCE Lcom/lepro/base/utils/LogUtil;
+00b8: iget-object v3, v0, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->Y0 Ljava/lang/String;
+00bc: new-instance v4, Ljava/lang/StringBuilder;
+00c0: invoke-direct v4, Ljava/lang/StringBuilder;-><init>()V
+00c6: const-string v6, "initLightsView， RGBIC_NF_ZB1, diyInfo, icNum:"
+00ca: invoke-virtual v4, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+00d0: invoke-virtual v4, v9, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+00d6: invoke-virtual v4, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+00dc: move-result-object v4
+00de: filled-new-array v3, v4, [Ljava/lang/Object;
+00e4: move-result-object v3
+00e6: invoke-virtual v2, v3, Lcom/lepro/base/utils/LogUtil;->v([Ljava/lang/Object;)V
+00ec: new-instance v2, Lcom/lepro/lamp/ui/base/h;
+00f0: const/4 v8, 1
+00f2: const/4 v10, 3
+00f4: div-int/lit8 v11, v9, 3
+00f8: move-object v6, v2
+00fa: move v7, v9
+00fc: invoke-direct/range v6 ... v11, Lcom/lepro/lamp/ui/base/h;-><init>(I I I I I)V
+0102: goto/16 +0a1h
+0106: invoke-virtual v6, v4, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+010c: move-result v4
+010e: if-nez v4, +004h
+0112: goto/16 +08bh
+0116: invoke-virtual/range v19, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_length()I
+011c: move-result v11
+011e: if-le v11, v3, +003h
+0122: return-void 
+0124: invoke-virtual/range v18, Lcom/lepro/uikit/base/BaseFragment;->I()Landroidx/viewbinding/ViewBinding;
+012a: move-result-object v3
+012c: check-cast v3, Lcom/lepro/lamp/databinding/FragmentDiyStringBinding;
+0130: iget-object v3, v3, Lcom/lepro/lamp/databinding/FragmentDiyStringBinding;->X0 Lcom/lepro/uikit/view/lightstring/LightStringView;
+0134: invoke-virtual v3, v2, Lcom/lepro/uikit/view/lightstring/LightStringView;->setNeedMoreStartSpace(Z)V
+013a: new-instance v2, Lcom/lepro/lamp/ui/base/h;
+013e: const/4 v8, 1
+0140: const/4 v10, 1
+0142: move-object v6, v2
+0144: move v7, v11
+0146: move v9, v11
+0148: invoke-direct/range v6 ... v11, Lcom/lepro/lamp/ui/base/h;-><init>(I I I I I)V
+014e: goto/16 +07bh
+0152: const-string v2, "E1-Plus-90"
+0156: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+015c: move-result v2
+015e: if-nez v2, +027h
+0162: goto +63h
+0164: const-string v2, "E1-Plus-60"
+0168: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+016e: move-result v2
+0170: if-nez v2, +01eh
+0174: goto +5ah
+0176: const-string v2, "E1-Plus-30"
+017a: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+0180: move-result v2
+0182: if-nez v2, +015h
+0186: goto +51h
+0188: const-string v2, "E1-Plus-180"
+018c: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+0192: move-result v2
+0194: if-nez v2, +00ch
+0198: goto +48h
+019a: const-string v2, "E1-Plus-120"
+019e: invoke-virtual v6, v2, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+01a4: move-result v2
+01a6: if-nez v2, +003h
+01aa: goto +3fh
+01ac: invoke-virtual/range v19, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_length()I
+01b2: move-result v9
+01b4: sget-object v2, Lcom/lepro/base/utils/LogUtil;->INSTANCE Lcom/lepro/base/utils/LogUtil;
+01b8: iget-object v3, v0, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->Y0 Ljava/lang/String;
+01bc: new-instance v4, Ljava/lang/StringBuilder;
+01c0: invoke-direct v4, Ljava/lang/StringBuilder;-><init>()V
+01c6: const-string v6, "initLightsView, RGBIC_BULB_E1, diyInfo, icNum:"
+01ca: invoke-virtual v4, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+01d0: invoke-virtual v4, v9, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+01d6: invoke-virtual v4, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+01dc: move-result-object v4
+01de: filled-new-array v3, v4, [Ljava/lang/Object;
+01e4: move-result-object v3
+01e6: invoke-virtual v2, v3, Lcom/lepro/base/utils/LogUtil;->v([Ljava/lang/Object;)V
+01ec: if-eqz v9, +00eh
+01f0: new-instance v2, Lcom/lepro/lamp/ui/base/h;
+01f4: const/4 v8, 1
+01f6: const/4 v10, 3
+01f8: div-int/lit8 v11, v9, 3
+01fc: move-object v6, v2
+01fe: move v7, v9
+0200: invoke-direct/range v6 ... v11, Lcom/lepro/lamp/ui/base/h;-><init>(I I I I I)V
+0206: goto +1fh
+0208: new-instance v2, Lcom/lepro/lamp/ui/base/h;
+020c: const/16 v13, 15
+0210: const/4 v14, 1
+0212: const/16 v15, 15
+0216: const/16 v16, 3
+021a: const/16 v17, 5
+021e: move-object v12, v2
+0220: invoke-direct/range v12 ... v17, Lcom/lepro/lamp/ui/base/h;-><init>(I I I I I)V
+0226: goto +fh
+0228: new-instance v2, Lcom/lepro/lamp/ui/base/h;
+022c: const/16 v7, 48
+0230: const/4 v8, 3
+0232: const/16 v9, 16
+0236: const/4 v10, 3
+0238: const/16 v11, 16
+023c: move-object v6, v2
+023e: invoke-direct/range v6 ... v11, Lcom/lepro/lamp/ui/base/h;-><init>(I I I I I)V
+0244: invoke-virtual v0, v2, Lcom/lepro/lamp/ui/base/DiyBaseFragment;->Z1(Lcom/lepro/lamp/ui/base/h;)V
+024a: invoke-virtual/range v18, Lcom/lepro/uikit/base/BaseFragment;->I()Landroidx/viewbinding/ViewBinding;
+0250: move-result-object v2
+0252: check-cast v2, Lcom/lepro/lamp/databinding/FragmentDiyStringBinding;
+0256: iget-object v2, v2, Lcom/lepro/lamp/databinding/FragmentDiyStringBinding;->c Landroidx/appcompat/widget/AppCompatCheckBox;
+025a: invoke-virtual v2, Landroid/widget/CompoundButton;->isChecked()Z
+0260: move-result v2
+0262: if-eqz v2, +00bh
+0266: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/DiyBaseFragment;->t1()Lcom/lepro/lamp/ui/base/h;
+026c: move-result-object v2
+026e: invoke-virtual v2, Lcom/lepro/lamp/ui/base/h;->d()I
+0274: move-result v2
+0276: goto +9h
+0278: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/DiyBaseFragment;->t1()Lcom/lepro/lamp/ui/base/h;
+027e: move-result-object v2
+0280: invoke-virtual v2, Lcom/lepro/lamp/ui/base/h;->e()I
+0286: move-result v2
+0288: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+028e: move-result-object v3
+0290: invoke-virtual v3, Lcom/lepro/lamp/ui/base/LightBaseActivity;->q2()Lcom/lepro/data/room/entity/SceneEntity;
+0296: move-result-object v3
+0298: if-nez v3, +00bh
+029c: invoke-virtual/range v19, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_effect()Ljava/lang/String;
+02a2: move-result-object v3
+02a4: invoke-virtual v0, v2, v3, v5, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->b1(I Ljava/lang/String; Z)V
+02aa: goto/16 +095h
+02ae: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+02b4: move-result-object v3
+02b6: invoke-virtual v3, Lcom/lepro/lamp/ui/base/LightBaseActivity;->q2()Lcom/lepro/data/room/entity/SceneEntity;
+02bc: move-result-object v3
+02be: if-eqz v3, +08bh
+02c2: iget-boolean v3, v0, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->i1 Z
+02c6: if-eqz v3, +087h
+02ca: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+02d0: move-result-object v3
+02d2: invoke-virtual v3, Lcom/lepro/lamp/ui/base/LightBaseActivity;->q2()Lcom/lepro/data/room/entity/SceneEntity;
+02d8: move-result-object v3
+02da: if-eqz v3, +07dh
+02de: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+02e4: move-result-object v4
+02e6: invoke-virtual v4, Lcom/lepro/lamp/ui/base/LightBaseActivity;->a2()Lcom/lepro/data/room/entity/DeviceEntity;
+02ec: move-result-object v4
+02ee: if-eqz v4, +01ah
+02f2: invoke-virtual v4, Lcom/lepro/data/room/entity/DeviceEntity;->getSeries()Ljava/lang/String;
+02f8: move-result-object v4
+02fa: if-eqz v4, +014h
+02fe: invoke-static v4, Lcom/lepro/data/utils/ExtKt;->config(Ljava/lang/String;)Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;
+0304: move-result-object v4
+0306: if-eqz v4, +00eh
+030a: invoke-virtual v4, Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;->getEffect()Ljava/lang/String;
+0310: move-result-object v4
+0312: if-eqz v4, +008h
+0316: invoke-static v4, v3, Lcom/lepro/data/room/entity/SceneEntityKt;->effect(Ljava/lang/String; Lcom/lepro/data/room/entity/SceneEntity;)Lcom/lepro/data/room/entity/EffectEntity;
+031c: move-result-object v4
+031e: if-nez v4, +024h
+0322: invoke-virtual v3, Lcom/lepro/data/room/entity/SceneEntity;->getNeonLight()Lcom/lepro/data/room/entity/EffectEntity;
+0328: move-result-object v4
+032a: if-nez v4, +01eh
+032e: invoke-virtual v3, Lcom/lepro/data/room/entity/SceneEntity;->getStripLight()Lcom/lepro/data/room/entity/EffectEntity;
+0334: move-result-object v4
+0336: if-nez v4, +018h
+033a: invoke-virtual v3, Lcom/lepro/data/room/entity/SceneEntity;->getNoteLight()Lcom/lepro/data/room/entity/EffectEntity;
+0340: move-result-object v4
+0342: if-nez v4, +012h
+0346: invoke-virtual v3, Lcom/lepro/data/room/entity/SceneEntity;->getEarthLight()Lcom/lepro/data/room/entity/EffectEntity;
+034c: move-result-object v4
+034e: if-nez v4, +00ch
+0352: invoke-virtual v3, Lcom/lepro/data/room/entity/SceneEntity;->getFloorLight()Lcom/lepro/data/room/entity/EffectEntity;
+0358: move-result-object v4
+035a: if-nez v4, +006h
+035e: invoke-virtual v3, Lcom/lepro/data/room/entity/SceneEntity;->getD5()Lcom/lepro/data/room/entity/EffectEntity;
+0364: move-result-object v4
+0366: invoke-virtual v4, Lcom/lepro/data/room/entity/EffectEntity;->getRes()Ljava/lang/String;
+036c: move-result-object v3
+036e: if-eqz v3, +005h
+0372: invoke-virtual v0, v2, v3, v5, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->b1(I Ljava/lang/String; Z)V
+0378: iput-boolean v5, v0, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->i1 Z
+037c: sget-object v5, Lcom/lepro/base/utils/LogUtil;->INSTANCE Lcom/lepro/base/utils/LogUtil;
+0380: iget-object v6, v0, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->Y0 Ljava/lang/String;
+0384: new-instance v7, Ljava/lang/StringBuilder;
+0388: invoke-direct v7, Ljava/lang/StringBuilder;-><init>()V
+038e: const-string v8, "chen, num: "
+0392: invoke-virtual v7, v8, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0398: invoke-virtual v7, v2, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+039e: const-string v2, ", sceneEntity:"
+03a2: invoke-virtual v7, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+03a8: invoke-virtual v7, v4, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+03ae: const-string v2, ", diy:"
+03b2: invoke-virtual v7, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+03b8: invoke-virtual v7, v3, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+03be: invoke-virtual v7, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+03c4: move-result-object v2
+03c6: filled-new-array v6, v2, [Ljava/lang/Object;
+03cc: move-result-object v2
+03ce: invoke-virtual v5, v2, Lcom/lepro/base/utils/LogUtil;->d([Ljava/lang/Object;)V
+03d4: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+03da: move-result-object v2
+03dc: invoke-virtual v2, Lcom/lepro/lamp/ui/base/LightBaseActivity;->d2()Lcom/lepro/iotCore/mqtt/model/DpStatusData;
+03e2: move-result-object v2
+03e4: if-eqz v2, +009h
+03e8: invoke-virtual/range v19, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_length()I
+03ee: move-result v3
+03f0: invoke-virtual v2, v3, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->setNeon_length(I)V
+03f6: invoke-static/range v18, Landroidx/lifecycle/LifecycleOwnerKt;->getLifecycleScope(Landroidx/lifecycle/LifecycleOwner;)Landroidx/lifecycle/LifecycleCoroutineScope;
+03fc: move-result-object v4
+03fe: const/4 v5, 0
+0400: const/4 v6, 0
+0402: new-instance v7, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment$changeLength$2;
+0406: const/4 v2, 0
+0408: invoke-direct v7, v0, v1, v2, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment$changeLength$2;-><init>(Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment; Lcom/lepro/iotCore/mqtt/model/DpStatusData; Lkotlin/coroutines/Continuation;)V
+040e: const/4 v8, 3
+0410: const/4 v9, 0
+0412: invoke-static/range v4 ... v9, Lkotlinx/coroutines/g;->d(Lkotlinx/coroutines/m0; Lkotlin/coroutines/CoroutineContext; Lkotlinx/coroutines/CoroutineStart; Lkotlin/jvm/functions/Function2; I Ljava/lang/Object;)Lkotlinx/coroutines/u1;
+0418: goto +5ah
+041a: if-eqz v1, +059h
+041e: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+0424: move-result-object v6
+0426: invoke-virtual v6, Lcom/lepro/lamp/ui/base/LightBaseActivity;->Y1()Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;
+042c: move-result-object v6
+042e: invoke-virtual v6, Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;->getSeries()Ljava/lang/String;
+0434: move-result-object v6
+0436: invoke-static v6, v4, Lkotlin/jvm/internal/Intrinsics;->areEqual(Ljava/lang/Object; Ljava/lang/Object;)Z
+043c: move-result v4
+043e: if-eqz v4, +021h
+0442: invoke-virtual/range v19, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_length()I
+0448: move-result v11
+044a: if-le v11, v3, +003h
+044e: return-void 
+0450: invoke-virtual/range v18, Lcom/lepro/uikit/base/BaseFragment;->I()Landroidx/viewbinding/ViewBinding;
+0456: move-result-object v3
+0458: check-cast v3, Lcom/lepro/lamp/databinding/FragmentDiyStringBinding;
+045c: iget-object v3, v3, Lcom/lepro/lamp/databinding/FragmentDiyStringBinding;->X0 Lcom/lepro/uikit/view/lightstring/LightStringView;
+0460: invoke-virtual v3, v2, Lcom/lepro/uikit/view/lightstring/LightStringView;->setNeedMoreStartSpace(Z)V
+0466: new-instance v2, Lcom/lepro/lamp/ui/base/h;
+046a: const/4 v8, 1
+046c: const/4 v10, 1
+046e: move-object v6, v2
+0470: move v7, v11
+0472: move v9, v11
+0474: invoke-direct/range v6 ... v11, Lcom/lepro/lamp/ui/base/h;-><init>(I I I I I)V
+047a: invoke-virtual v0, v2, Lcom/lepro/lamp/ui/base/DiyBaseFragment;->Z1(Lcom/lepro/lamp/ui/base/h;)V
+0480: invoke-virtual/range v18, Lcom/lepro/uikit/base/BaseFragment;->I()Landroidx/viewbinding/ViewBinding;
+0486: move-result-object v2
+0488: check-cast v2, Lcom/lepro/lamp/databinding/FragmentDiyStringBinding;
+048c: iget-object v2, v2, Lcom/lepro/lamp/databinding/FragmentDiyStringBinding;->c Landroidx/appcompat/widget/AppCompatCheckBox;
+0490: invoke-virtual v2, Landroid/widget/CompoundButton;->isChecked()Z
+0496: move-result v2
+0498: if-eqz v2, +00bh
+049c: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/DiyBaseFragment;->t1()Lcom/lepro/lamp/ui/base/h;
+04a2: move-result-object v2
+04a4: invoke-virtual v2, Lcom/lepro/lamp/ui/base/h;->d()I
+04aa: move-result v2
+04ac: goto +9h
+04ae: invoke-virtual/range v18, Lcom/lepro/lamp/ui/base/DiyBaseFragment;->t1()Lcom/lepro/lamp/ui/base/h;
+04b4: move-result-object v2
+04b6: invoke-virtual v2, Lcom/lepro/lamp/ui/base/h;->e()I
+04bc: move-result v2
+04be: invoke-virtual/range v19, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_effect()Ljava/lang/String;
+04c4: move-result-object v1
+04c6: invoke-virtual v0, v2, v1, v5, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->b1(I Ljava/lang/String; Z)V
+04cc: return-void 
+04ce: nop 
+04d0: sparse-switch-payload -76b5e043 -76b5df89 -3da2c4f1 -3da2c494 -3da2c437 1351a 15a09 3e34b3e 3e34b9b 3e34bf8

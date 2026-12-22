@@ -126,3 +126,19 @@ Startup diagnostics distinguish rejected broker hostnames from rejected ports,
 certificate URL rejection, certificate-file creation, TLS setup, client setup,
 and connection setup. They use fixed reason labels without logging endpoint
 values, certificate content or account credentials.
+
+
+## Request-by-request APK evidence
+
+[The request audit](docs/APK-REQUEST-AUDIT-2026-12-22.md) distinguishes APK wire
+contracts, device-tested compatibility policies and Home Assistant adaptations.
+For the locally available Lepro Home 1.0.9.270 decompilation:
+
+```sh
+python3 scripts/audit_apk_requests.py /path/to/decompiled --inventory docs/apk-audit/outgoing-call-inventory.json
+```
+
+A matching datapoint list is not proof of a matching request. Review the actual
+caller, transport topic, envelope, Kotlin default-argument mask, timing and
+response-dispatch branch. Source checks and local-broker tests do not establish
+physical-device recovery or successful import of a user's cloud favourites.

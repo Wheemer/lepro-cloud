@@ -150,7 +150,7 @@ def test_command_rejection_has_numeric_code_and_anonymous_device(caplog):
         co._command_response(DID, 123, 135)
     assert "device=1 code=135" in caplog.text
     assert "series=E1-30" in caplog.text and DID not in caplog.text
-    co._query_device.assert_called_once_with(DID)
+    co._query_device.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["library_error", "queue_error"])

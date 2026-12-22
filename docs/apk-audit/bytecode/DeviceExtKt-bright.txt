@@ -1,0 +1,42 @@
+0000: const-string v0, "<this>"
+0004: invoke-static v6, v0, Lkotlin/jvm/internal/Intrinsics;->checkNotNullParameter(Ljava/lang/Object; Ljava/lang/String;)V
+000a: invoke-virtual v6, Lcom/lepro/data/room/entity/DeviceEntity;->getFwVersion()Ljava/lang/String;
+0010: move-result-object v0
+0012: const-string v1, "2.0.16"
+0016: invoke-static v0, v1, Lkotlin/jvm/internal/Intrinsics;->areEqual(Ljava/lang/Object; Ljava/lang/Object;)Z
+001c: move-result v0
+001e: const/16 v1, 100
+0022: const/16 v2, 10
+0026: const/16 v3, 1000
+002a: if-eqz v0, +024h
+002e: invoke-virtual v6, Lcom/lepro/data/room/entity/DeviceEntity;->getSeries()Ljava/lang/String;
+0034: move-result-object v6
+0036: const-string v0, "S1-10"
+003a: invoke-static v6, v0, Lkotlin/jvm/internal/Intrinsics;->areEqual(Ljava/lang/Object; Ljava/lang/Object;)Z
+0040: move-result v6
+0042: if-eqz v6, +018h
+0046: int-to-double v6, v7
+0048: const-wide v4, 4606191626881995899
+0052: mul-double/2addr v6, v4
+0054: double-to-int v7, v6
+0056: if-eqz v8, +008h
+005a: if-ge v7, v1, +003h
+005e: goto +eh
+0060: if-le v7, v3, +019h
+0064: goto +16h
+0066: if-ge v7, v2, +003h
+006a: goto +fh
+006c: if-le v7, v3, +013h
+0070: goto +10h
+0072: if-eqz v8, +009h
+0076: if-ge v7, v1, +004h
+007a: move v7, v1
+007c: goto +bh
+007e: if-le v7, v3, +00ah
+0082: goto +7h
+0084: if-ge v7, v2, +004h
+0088: move v7, v2
+008a: goto +4h
+008c: if-le v7, v3, +003h
+0090: move v7, v3
+0092: return v7

@@ -47,8 +47,8 @@ def test_topics() -> None:
     assert topic_set("123") == "le/123/prp/set"
     assert subscription_topics("123") == (
         "le/123/prp/rpt",
-        "le/123/prp/getr",
         "le/123/prp/setr",
+        "le/123/prp/getr",
         "le/123/prp/dsr/app/getr",
     )
 
@@ -75,14 +75,7 @@ def test_state_queries_match_the_apk_product_families() -> None:
         "d52",
     )
     assert state_datapoints_for_series("TB1-PRO") == (
-        "online",
-        "d1",
-        "d2",
-        "d3",
-        "d4",
-        "d5",
-        "d50",
-        "d52",
+        "online", "d1", "d2", "d3", "d4", "d5"
     )
     assert state_datapoints_for_series("E1-60") == (
         "online",
@@ -108,7 +101,6 @@ def test_state_queries_match_the_apk_product_families() -> None:
     )
     assert state_datapoints_for_series("P1") == (
         "online",
-        "d1",
         "d100",
         "d101",
         "d102",

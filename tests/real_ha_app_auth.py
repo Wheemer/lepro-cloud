@@ -107,8 +107,10 @@ class AppAuthTests(unittest.IsolatedAsyncioTestCase):
                 request[2]["json"]["thirdToken"], app_auth._wrap_app_token(APP_TOKEN)
             )
             self.assertNotIn("data", request[2])
-        self.assertEqual(profile_request[2]["headers"]["token"], "new-bearer")
-        self.assertEqual(successor_request[2]["headers"]["token"], "new-bearer")
+        self.assertEqual(profile_request[2]["headers"]["Authorization"], "Bearer new-bearer")
+        self.assertNotIn("token", profile_request[2]["headers"])
+        self.assertEqual(successor_request[2]["headers"]["Authorization"], "Bearer new-bearer")
+        self.assertNotIn("token", successor_request[2]["headers"])
         self.assertFalse(any("password" in str(r[2]) for r in session.requests))
 
     async def test_unknown_region_stops_before_credentials_are_sent(self):

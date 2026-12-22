@@ -1,0 +1,744 @@
+{
+  "apk_version": "1.0.9.270",
+  "source": "iotCore/mqtt/MqttConnectionPool.java:1061-1075",
+  "source_sha256": "1e1ec37daab6c8522f8cf625c90fa9c0e061c7a0a5e9581d9fe66d1cab296b70",
+  "default": [
+    "online",
+    "d1",
+    "d2",
+    "d3",
+    "d4",
+    "d5"
+  ],
+  "series": [
+    {
+      "series": "B1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5"
+      ]
+    },
+    {
+      "series": "B2",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5"
+      ]
+    },
+    {
+      "series": "B3",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5"
+      ]
+    },
+    {
+      "series": "BC1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5"
+      ]
+    },
+    {
+      "series": "BG1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5"
+      ]
+    },
+    {
+      "series": "BP1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5"
+      ]
+    },
+    {
+      "series": "BR1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5"
+      ]
+    },
+    {
+      "series": "E1-30",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "E1-60",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "E1-90",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "E1-PLUS-120",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "E1-PLUS-180",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "E1-PLUS-30",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "E1-PLUS-60",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "E1-PLUS-90",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "EE1-120",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "EE1-180",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "EE1-30",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "EE1-60",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "EE1-90",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "N1-10",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "N1-3",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "N1-5",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "N1-6",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "N1-PRO-10",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "N1-PRO-3",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "N1-PRO-6",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "P1",
+      "datapoints": [
+        "online",
+        "d100",
+        "d101",
+        "d102",
+        "d4",
+        "d5"
+      ]
+    },
+    {
+      "series": "PG1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-10",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-15",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-20",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-30",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-5",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-PRO-10",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-PRO-15",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-PRO-20",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-PRO-30",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S1-PRO-5",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "S2-10",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "S2-15",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "S2-20",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "S2-30",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "S2-5",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "STV1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "SW1-10",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "SW1-15",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "SW1-20",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "SW1-30",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "SW1-5",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "SW1-6",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "T1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    },
+    {
+      "series": "WL1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53"
+      ]
+    },
+    {
+      "series": "ZB1",
+      "datapoints": [
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52"
+      ]
+    }
+  ],
+  "request_id": {
+    "call_mask": 880,
+    "random_default_bit": 16,
+    "range": [
+      0,
+      999999999
+    ]
+  },
+  "connect_timing_ms": {
+    "search_status": 100,
+    "subscribe_coroutine": 200
+  },
+  "reply_suffixes": [
+    "rpt",
+    "setr",
+    "getr",
+    "dsr/app/getr"
+  ]
+}

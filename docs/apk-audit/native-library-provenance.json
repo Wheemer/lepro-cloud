@@ -1,0 +1,114 @@
+{
+  "1.0.9.269": {
+    "libiot-core.so": {
+      "library_sha256": "e4970b9464556e715225cc9e845c277a138b090a68fe5a38e707f79a2e6a1d4e",
+      "sections": {
+        ".text": "a032a736c4b8a66a95f9145305637641087f6700eba3f6d5bf78fd74c4e2af00",
+        ".rodata": "880472a416b4df349d51ae06981007117aaa4422f858ecd02dd1ec09fa3ec7cb",
+        ".data": "be7ab1f0f41cc23fa20322829b6eb33a0c669b2d6269b8d9acc18ad4746136ec"
+      },
+      "patterns": {
+        "diyValueCenterSide": {
+          "size": 1396,
+          "sha256": "8326788d77d8a9b777531d8dddc3b08157e749e49bf1bfba4bd3eb6357fd8e77"
+        },
+        "diyValue": {
+          "size": 1828,
+          "sha256": "fb4dfbd224f15173e4dd869650c5041c21b88d8af25acbffce9ffb5ea93079a7"
+        },
+        "diyEntityForO1": {
+          "size": 1200,
+          "sha256": "064b527aeaedbaa3f586ceb4697b774bddcfcf6f1f67eac0a80b3623bb4bb849"
+        },
+        "diyValueForO1": {
+          "size": 824,
+          "sha256": "5e84ad8b757f794be066354240f6720e86fdb32c15107eb9e7cde62bfbcb1567"
+        },
+        "diyEntity": {
+          "size": 2964,
+          "sha256": "2785dbe6bf3fbe2cea6131f72673da0df7afab73afd2ab64362a665ed3911012"
+        }
+      }
+    },
+    "libapp.so": {
+      "library_sha256": "0c62fa2589a5c7985703bd9e157f6ef85866029f33b07e6550dc1a92b3422119",
+      "sections": {
+        ".text": "798581f9b7ab6ef01da8537392563ce0cf5c2cd247f2abdd8bab0a52bb795846",
+        ".rodata": "3fa7af6c599c047b93225682b825aa90b0b88543bf038784ca742c7f3a1d46d1"
+      },
+      "plug_setting_writers": {
+        "onLockModeSwitch": {
+          "address": "0x4ca294",
+          "size": 428,
+          "sha256": "5cee5a671282876f21c39358ac982de59b7ca04f890c32ea94079223187abb0f"
+        },
+        "onPowerMemorySwitch": {
+          "address": "0x4cbb10",
+          "size": 428,
+          "sha256": "d01ee2a05093027f2bffa27693d3937db86b0900ce9bc4265a5f4b41e64f06e5"
+        },
+        "onIndicatorLightSwitch": {
+          "address": "0x4cbd94",
+          "size": 440,
+          "sha256": "6cf9457718e09dd4a19b43fc10b8e174f6e350d23378fe1ede0f0cefd2cfe4c9"
+        }
+      }
+    }
+  },
+  "1.0.9.270": {
+    "libiot-core.so": {
+      "library_sha256": "e7267d39e6604e3b589d30a1ccc685659550e66eac88509a55c85dd2437bae45",
+      "sections": {
+        ".text": "a032a736c4b8a66a95f9145305637641087f6700eba3f6d5bf78fd74c4e2af00",
+        ".rodata": "880472a416b4df349d51ae06981007117aaa4422f858ecd02dd1ec09fa3ec7cb",
+        ".data": "be7ab1f0f41cc23fa20322829b6eb33a0c669b2d6269b8d9acc18ad4746136ec"
+      },
+      "patterns": {
+        "diyValueCenterSide": {
+          "size": 1396,
+          "sha256": "8326788d77d8a9b777531d8dddc3b08157e749e49bf1bfba4bd3eb6357fd8e77"
+        },
+        "diyValue": {
+          "size": 1828,
+          "sha256": "fb4dfbd224f15173e4dd869650c5041c21b88d8af25acbffce9ffb5ea93079a7"
+        },
+        "diyEntityForO1": {
+          "size": 1200,
+          "sha256": "064b527aeaedbaa3f586ceb4697b774bddcfcf6f1f67eac0a80b3623bb4bb849"
+        },
+        "diyValueForO1": {
+          "size": 824,
+          "sha256": "5e84ad8b757f794be066354240f6720e86fdb32c15107eb9e7cde62bfbcb1567"
+        },
+        "diyEntity": {
+          "size": 2964,
+          "sha256": "2785dbe6bf3fbe2cea6131f72673da0df7afab73afd2ab64362a665ed3911012"
+        }
+      }
+    },
+    "libapp.so": {
+      "library_sha256": "15763f6ca625921a25d27b117a5b653ce87a7dba443ac31569b44cc649aacba6",
+      "sections": {
+        ".text": "a02ed3e6fb514b1a059b91797d0548619a35154ad65d6c8664f20c870193b723",
+        ".rodata": "69d0c6970729cecf29feee5f422bb4750c314652296e1d178d994ceadfb97d70"
+      },
+      "plug_setting_writers": {
+        "onLockModeSwitch": {
+          "address": "0x4ca294",
+          "size": 428,
+          "sha256": "5cee5a671282876f21c39358ac982de59b7ca04f890c32ea94079223187abb0f"
+        },
+        "onPowerMemorySwitch": {
+          "address": "0x4cbb10",
+          "size": 428,
+          "sha256": "d01ee2a05093027f2bffa27693d3937db86b0900ce9bc4265a5f4b41e64f06e5"
+        },
+        "onIndicatorLightSwitch": {
+          "address": "0x4cbd94",
+          "size": 440,
+          "sha256": "6cf9457718e09dd4a19b43fc10b8e174f6e350d23378fe1ede0f0cefd2cfe4c9"
+        }
+      }
+    }
+  }
+}

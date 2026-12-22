@@ -1,0 +1,20 @@
+0000: const-string v0, "deviceId"
+0004: invoke-static v11, v0, Lkotlin/jvm/internal/Intrinsics;->checkNotNullParameter(Ljava/lang/Object; Ljava/lang/String;)V
+000a: const-string v0, "seriesType"
+000e: invoke-static v13, v0, Lkotlin/jvm/internal/Intrinsics;->checkNotNullParameter(Ljava/lang/Object; Ljava/lang/String;)V
+0014: sget-object v1, Lkotlinx/coroutines/o1;->b Lkotlinx/coroutines/o1;
+0018: invoke-static Lkotlinx/coroutines/y0;->c()Lkotlinx/coroutines/c2;
+001e: move-result-object v2
+0020: const/4 v3, 0
+0022: new-instance v0, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;
+0026: const/4 v9, 0
+0028: move-object v4, v0
+002a: move-object v5, v10
+002c: move-object v6, v11
+002e: move-object v7, v13
+0030: move v8, v12
+0032: invoke-direct/range v4 ... v9, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;-><init>(Lcom/lepro/iotCore/mqtt/MqttConnectionPool; Ljava/lang/String; Ljava/lang/String; I Lkotlin/coroutines/Continuation;)V
+0038: const/4 v5, 2
+003a: const/4 v6, 0
+003c: invoke-static/range v1 ... v6, Lkotlinx/coroutines/g;->d(Lkotlinx/coroutines/m0; Lkotlin/coroutines/CoroutineContext; Lkotlinx/coroutines/CoroutineStart; Lkotlin/jvm/functions/Function2; I Ljava/lang/Object;)Lkotlinx/coroutines/u1;
+0042: return-void 

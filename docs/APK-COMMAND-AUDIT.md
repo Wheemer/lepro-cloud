@@ -1,5 +1,9 @@
 # APK command audit — 9 November 2026
 
+Request lists, lifecycle timing and ACK/recovery claims in this historical record
+are superseded by [the 22 December request audit](APK-REQUEST-AUDIT-2026-12-22.md).
+Native witnesses remain scoped to their recorded APK/library version.
+
 This supersedes the earlier claim that catalog/query-list agreement established
 command compatibility. It did not. That audit missed palette dispatch, native
 encoders and the outer saved-scene fallback.

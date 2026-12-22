@@ -1,0 +1,188 @@
+[
+  {
+    "file": "custom_components/lepro_cloud/app_auth.py",
+    "function": "_async_exchange_app_token",
+    "line": 149,
+    "call": "api._request('POST', '/inapp/token')"
+  },
+  {
+    "file": "custom_components/lepro_cloud/app_auth.py",
+    "function": "_async_exchange_app_token",
+    "line": 85,
+    "call": "api._request('POST', '/web/token/region', body, json_body=True)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/app_auth.py",
+    "function": "_async_exchange_app_token",
+    "line": 111,
+    "call": "api._request('POST', '/web/token/refresh', body, json_body=True)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/app_auth.py",
+    "function": "_request",
+    "line": 248,
+    "call": "super()._request(*args, **kwargs)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/mqtt_pool.py",
+    "function": "subscribe",
+    "line": 137,
+    "call": "self.clients[index].subscribe(topic, qos=qos)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/mqtt_pool.py",
+    "function": "publish",
+    "line": 144,
+    "call": "self.clients[index].publish(topic, payload, qos=qos)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/mqtt_pool.py",
+    "function": "connect_async",
+    "line": 168,
+    "call": "client.connect_async(host, port, keepalive)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_resolve_region",
+    "line": 221,
+    "call": "bootstrap._request('POST', '/user/region', {'account': username, 'timestamp': str(_now_seconds())})"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_request_impl",
+    "line": 397,
+    "call": "self._request(method, path, data, _redirected=True, json_body=json_body)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_request_impl",
+    "line": 309,
+    "call": "self._session.request(method, url, **{'json': data} if json_body else {'data': data}, headers=self._headers(), allow_redirects=False)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_login",
+    "line": 460,
+    "call": "self._request('POST', '/user/login', {'platform': '2', 'account': username, 'password': password, 'mac': identity, 'timestamp': str(_now_seconds()), 'language': DEFAULT_LANGUAGE, 'fcmToken': ''})"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_profile",
+    "line": 481,
+    "call": "self._request('GET', '/user/profile')"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_devices",
+    "line": 485,
+    "call": "self._request('GET', f'/family/list/timestamp/{_now_seconds()}')"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_devices",
+    "line": 502,
+    "call": "self._request('GET', f'/v3/device/list/fid/{fid}/timestamp/{_now_seconds()}')"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_shared_effect",
+    "line": 572,
+    "call": "self._request('POST', f'/leffect/use?{query}')"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_light_groups",
+    "line": 586,
+    "call": "self._request('GET', f'/v3/group/list/fid/{fid}/type/0/timestamp/{_now_seconds()}')"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_device_scenes",
+    "line": 615,
+    "call": "self._request('GET', f\"/v3/scene/list/fid/{quote(str(fid), safe='')}/{scope}/{quote(str(target), safe='')}/cid/{cursor}/limit/6/timestamp/{_now_seconds()}\")"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_legacy_device_scenes",
+    "line": 645,
+    "call": "self._request('GET', f\"/v2/scene/list/fid/{quote(str(fid), safe='')}/did/{quote(str(did), safe='')}/timestamp/{_now_seconds()}\")"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_product_configs",
+    "line": 695,
+    "call": "self._session.get(url, headers=self._headers(), allow_redirects=False)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "async_text",
+    "line": 761,
+    "call": "self._session.get(url, headers=self._headers() if trusted else {}, allow_redirects=False)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_resolve_cert_text",
+    "line": 1616,
+    "call": "self.api.async_text(value)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_start_mqtt",
+    "line": 1683,
+    "call": "client.connect_async(host, port, MQTT_KEEPALIVE)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_on_connect",
+    "line": 1778,
+    "call": "client.subscribe(f'le/{secret}/act/app/exe', qos=0)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_subscribe_device_locked",
+    "line": 1828,
+    "call": "client.subscribe([(topic, 0) for topic in subscription_topics(did)])"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_subscribe_device_locked",
+    "line": 1835,
+    "call": "client.subscribe(f'le/{did}/prp/#', qos=0)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_publish_device",
+    "line": 2025,
+    "call": "client.publish(topic, payload, qos=qos)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_publish_state_query",
+    "line": 2464,
+    "call": "self._publish_device(client, did, topic_get(did), _mqtt_payload(payload), qos=0)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_publish_capture_refresh",
+    "line": 2528,
+    "call": "self._publish_device(client, did, topic_online_probe(did), '{\"d\":[\"d1\",\"d2\",\"d3\",\"d4\",\"d5\",\"d50\",\"d52\",\"d53\"]}', qos=0)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_publish_power_query",
+    "line": 2625,
+    "call": "self._publish_device(self.client, did, topic_get(did), '{\"d\":[\"d1\"]}', qos=0)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "_publish_online_probe",
+    "line": 2642,
+    "call": "self._publish_device(self.client, did, topic_online_probe(did), payload, qos=0)"
+  },
+  {
+    "file": "custom_components/lepro_cloud/client.py",
+    "function": "command",
+    "line": 2844,
+    "call": "self._publish_device(self.client, did, topic_set(did), message, qos=0)"
+  }
+]

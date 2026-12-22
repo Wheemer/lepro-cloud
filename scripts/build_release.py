@@ -60,6 +60,7 @@ def verify(path: Path) -> None:
             "catalog.py",
             "capabilities.py",
             "log_helpers.py",
+            "mqtt_pool.py",
             "scenes.py",
             "services.yaml",
             "frontend/pattern-designer.js",

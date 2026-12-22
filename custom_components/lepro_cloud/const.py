@@ -23,7 +23,7 @@ REGIONS = {
 REGION_DISCOVERY_HOST = "api-iot.lepro.com"
 
 APP_NAME = "Lepro"
-APP_VERSION = "1.0.9.269"
+APP_VERSION = "1.0.9.270"
 DEFAULT_LANGUAGE = "en"
 
 MQTT_TOPIC_PREFIX = "le"

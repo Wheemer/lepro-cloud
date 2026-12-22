@@ -411,9 +411,8 @@ def test_v3_and_v2_scene_requests_use_android_headers(monkeypatch: Any) -> None:
     }
     assert all(request["headers"] == expected for request in session.requests[:3])
     profile_headers = session.requests[-1]["headers"]
-    assert profile_headers["token"] == "fixture-token"
-    assert "Home Assistant" in profile_headers["User-Agent"]
-    assert "Device-Model" not in profile_headers
+    assert profile_headers == expected
+    assert "token" not in profile_headers
 
 
 def test_scene_response_keeps_apk_list_and_logs_only_counts(caplog) -> None:
@@ -813,10 +812,12 @@ def test_discovery_raises_when_no_family_can_be_read(auth_failure) -> None:
         asyncio.run(api.async_devices())
 
 
-def test_bulb_recovery_requests_builtin_scene_payload() -> None:
+def test_bulb_pool_request_does_not_append_scene_payload() -> None:
     module = _load_client_module()
     coordinator = module.LeproCoordinator.__new__(module.LeproCoordinator)
-    assert "d6" in coordinator._state_query_datapoints({"type": 1, "series": "B1"})
+    assert coordinator._state_query_datapoints({"type": 1, "series": "B1"}) == (
+        "online", "d1", "d2", "d3", "d4", "d5"
+    )
 
 
 def test_mqtt_dispatch_discards_callbacks_from_replaced_client() -> None:
@@ -1064,3 +1065,24 @@ def test_certificate_regional_routing_preserves_encoded_path_and_query(source):
         "https://api-eu-iot.lepro.com/certs/a%2Fb.pem?signature=a%2Bb&version=2"
     )
     assert request["headers"]["Authorization"] == "Bearer test-token"
+
+
+@pytest.mark.parametrize("reference", ["/certs/client.pem", "certs/client.pem", "//static.lepro.com/certs/client.pem", "HTTPS://static.lepro.com/certs/client.pem"])
+def test_certificate_retrofit_references_use_regional_https(reference):
+    module = _load_client_module()
+    session = RecordingSession([FakeResponse("PEM")])
+    api = _api(module, session)
+    api.token = "fixture-token"
+    assert asyncio.run(api.async_text(reference)) == "PEM"
+    assert session.requests[0]["url"] == "https://api-eu-iot.lepro.com/certs/client.pem"
+    assert session.requests[0]["headers"]["Authorization"] == "Bearer fixture-token"
+
+
+@pytest.mark.parametrize("reference", ["//attacker.invalid/cert.pem", "//user:password@static.lepro.com/cert.pem", "/cert.pem#fragment"])
+def test_relative_certificate_reference_cannot_bypass_host_or_fragment_checks(reference):
+    module = _load_client_module()
+    session = RecordingSession([])
+    api = _api(module, session)
+    with pytest.raises(module.LeproApiError):
+        asyncio.run(api.async_text(reference))
+    assert session.requests == []

@@ -1,0 +1,18 @@
+0000: invoke-virtual v12, Lcom/lepro/lamp/ui/base/LightBaseActivity;->d2()Lcom/lepro/iotCore/mqtt/model/DpStatusData;
+0006: move-result-object v0
+0008: if-eqz v0, +006h
+000c: const/4 v1, 2
+000e: invoke-virtual v0, v1, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->setWork_mode(I)V
+0014: sget-object v2, Lcom/lepro/iotCore/AIotUtils;->INSTANCE Lcom/lepro/iotCore/AIotUtils;
+0018: invoke-virtual v13, Lcom/lepro/data/room/entity/DeviceEntity;->getDid()Ljava/lang/String;
+001e: move-result-object v3
+0020: const/4 v4, 0
+0022: const/4 v9, 0
+0024: const/4 v10, 2
+0026: const/4 v11, 0
+0028: move v5, v14
+002a: move-object v6, v15
+002c: move-wide/from16 v7, v16
+0030: invoke-static/range v2 ... v11, Lcom/lepro/iotCore/AIotUtils;->rgbicBright$default(Lcom/lepro/iotCore/AIotUtils; Ljava/lang/String; I I Ljava/lang/String; J Z I Ljava/lang/Object;)V
+0036: sget-object v0, Lkotlin/Unit;->INSTANCE Lkotlin/Unit;
+003a: return-object v0

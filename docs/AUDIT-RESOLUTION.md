@@ -1,5 +1,9 @@
 > Superseded for command-compatibility claims by [APK command audit](APK-COMMAND-AUDIT.md). Earlier catalog/query evidence missed native palette dispatch and saved-scene cases. Historical real-HA results below do not validate these new changes.
 
+Request lists, lifecycle timing and ACK/recovery claims in this historical record
+are superseded by [the 22 December request audit](APK-REQUEST-AUDIT-2026-12-22.md).
+Native witnesses remain scoped to their recorded APK/library version.
+
 # Audit resolution
 
 This PR includes the source fixes for the protocol and repository audit. Each

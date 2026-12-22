@@ -1,0 +1,22 @@
+0000: const-string v0, "this$0"
+0004: invoke-static v2, v0, Lkotlin/jvm/internal/Intrinsics;->checkNotNullParameter(Ljava/lang/Object; Ljava/lang/String;)V
+000a: const/4 v0, 1
+000c: invoke-virtual v2, v3, v0, Lcom/lepro/lamp/ui/fragment/PaletteDIYStringFragment;->F2(Lcom/lepro/iotCore/mqtt/model/DpStatusData; Z)V
+0012: invoke-virtual v2, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+0018: move-result-object v0
+001a: invoke-virtual v0, Lcom/lepro/lamp/ui/base/LightBaseActivity;->d2()Lcom/lepro/iotCore/mqtt/model/DpStatusData;
+0020: move-result-object v0
+0022: if-eqz v0, +009h
+0026: invoke-virtual v3, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_effect()Ljava/lang/String;
+002c: move-result-object v1
+002e: invoke-virtual v0, v1, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->setNeon_effect(Ljava/lang/String;)V
+0034: invoke-virtual v2, Lcom/lepro/lamp/ui/base/LightBaseFragment;->b0()Lcom/lepro/lamp/ui/base/LightBaseActivity;
+003a: move-result-object v2
+003c: invoke-virtual v2, Lcom/lepro/lamp/ui/base/LightBaseActivity;->d2()Lcom/lepro/iotCore/mqtt/model/DpStatusData;
+0042: move-result-object v2
+0044: if-eqz v2, +009h
+0048: invoke-virtual v3, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->getNeon_length()I
+004e: move-result v3
+0050: invoke-virtual v2, v3, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->setNeon_length(I)V
+0056: sget-object v2, Lkotlin/Unit;->INSTANCE Lkotlin/Unit;
+005a: return-object v2

@@ -1170,26 +1170,23 @@ def test_s1_restart_capture_individual_reads_with_combined_length_only(
         data = json.loads(payload)
         sent.append((topic, data, qos))
         fields = {"d53": 30}
-        if data["d"] == ["d2"]:
-            fields = {} if mode is None else {"d2": mode}
-        elif data["d"] == ["d50"]:
-            fields = {"d50": pattern}
-        elif data["d"] == ["d52"]:
-            fields = {"d52": 643} if brightness_reply else {}
-        if fields:
-            asyncio.get_running_loop().call_soon(
-                co._on_message,
-                co.client,
-                None,
-                types.SimpleNamespace(
-                    topic=f"le/{did}/prp/getr",
-                    payload=json.dumps({"d": fields}).encode(),
-                ),
-            )
+        if mode is not None:
+            fields["d2"] = mode
+        if brightness_reply and mode != 0:
+            fields["d50"] = pattern
+            fields["d52"] = 643
+        asyncio.get_running_loop().call_soon(
+            co._on_message,
+            co.client,
+            None,
+            types.SimpleNamespace(
+                topic=f"le/{did}/prp/getr",
+                payload=json.dumps({"d": fields}).encode(),
+            ),
+        )
         return types.SimpleNamespace(rc=0)
 
     co.client = types.SimpleNamespace(publish=publish)
-    monkeypatch.setattr(client, "S1_FIELD_READ_DELAY", 0.001, raising=False)
     monkeypatch.setattr(light, "CAPTURE_REFRESH_TIMEOUT", 0.03)
 
     async def save():
@@ -1199,18 +1196,19 @@ def test_s1_restart_capture_individual_reads_with_combined_length_only(
     if mode != 0 and brightness_reply:
         asyncio.run(save())
         assert co.custom_effects.effects(did) == {"Pastel": (pattern, 643)}
-        assert sum(data["d"] == ["d52"] for _, data, _ in sent) >= 2
     else:
         with pytest.raises(ServiceValidationError, match="complete effect"):
             asyncio.run(save())
         assert co.custom_effects.effects(did) == {}
     assert len(sent) <= 10
     assert all(topic == f"le/{did}/prp/dsr/app/get" for topic, _, _ in sent)
+    assert all(
+        data["d"] == ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
+        for _, data, _ in sent
+    )
     assert all("id" not in data for _, data, _ in sent)
     assert not co._capture_queries and not co._capture_untagged
     assert not co._s1_read_timers
-    # Single-field success is a hypothetical device response: only the
-    # combined-read d53/d1 prefix is supported by the reporter's logs.
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
@@ -1236,22 +1234,16 @@ def test_s1_startup_and_capture_are_separate_and_capture_stops_on_disconnect(ser
     old = co.client = types.SimpleNamespace(publish=lambda *a, **kw: sent.append(a))
     co._publish_state_query(old, "123")
     assert [topic for topic, _ in sent] == ["le/123/prp/get"]
-    assert json.loads(sent[0][1])["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
+    request = json.loads(sent[0][1])
+    assert 0 <= request["id"] < 1_000_000_000
+    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
+    assert " " not in sent[0][1]
     assert not handles and not co._s1_read_timers
-    # Even a stray fallback callback cannot issue reads without an active Save.
-    co._schedule_s1_fallback(old, "123")
-    co._read_s1_fields(old, "123")
-    assert len(sent) == 1 and not handles
     assert co.request_capture_state("123") is not None
     assert len(sent) == 2 and sent[-1][0] == "le/123/prp/dsr/app/get"
-    assert handles
+    assert not handles
     co._set_transport_state(old, False)
-    assert handles[0].cancelled and not co._s1_read_timers
-    co._read_s1_fields(old, "123")
-    assert len(sent) == 2
-    co.client = types.SimpleNamespace()
-    co.connected = True
-    co._read_s1_fields(old, "123")
+    assert not co._s1_read_timers
     assert len(sent) == 2
 
 
