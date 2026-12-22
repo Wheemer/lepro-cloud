@@ -1,0 +1,156 @@
+0000: move-object/from16 v0, v21
+0004: invoke-static Lkotlin/coroutines/intrinsics/IntrinsicsKt;->getCOROUTINE_SUSPENDED()Ljava/lang/Object;
+000a: move-result-object v1
+000c: iget v2, v0, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->label I
+0010: const/4 v3, 2
+0012: const/4 v4, 1
+0014: if-eqz v2, +02ch
+0018: if-eq v2, v4, +01ch
+001c: if-ne v2, v3, +012h
+0020: iget-object v2, v0, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->L$1 Ljava/lang/Object;
+0024: check-cast v2, Ljava/util/Iterator;
+0028: iget-object v5, v0, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->L$0 Ljava/lang/Object;
+002c: check-cast v5, Ljava/lang/String;
+0030: invoke-static/range v22, Lkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
+0036: move-object v14, v0
+0038: move-object v13, v5
+003a: move v5, v3
+003c: goto/16 +102h
+0040: new-instance v1, Ljava/lang/IllegalStateException;
+0044: const-string v2, "call to 'resume' before 'invoke' with coroutine"
+0048: invoke-direct v1, v2, Ljava/lang/IllegalStateException;-><init>(Ljava/lang/String;)V
+004e: throw v1
+0050: iget-object v2, v0, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->L$1 Ljava/lang/Object;
+0054: check-cast v2, Ljava/util/Iterator;
+0058: iget-object v5, v0, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->L$0 Ljava/lang/Object;
+005c: check-cast v5, Ljava/lang/String;
+0060: invoke-static/range v22, Lkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
+0066: move-object v14, v0
+0068: move-object v13, v5
+006a: goto +12h
+006c: invoke-static/range v22, Lkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
+0072: const/4 v2, 7
+0074: invoke-static v2, Lcom/lepro/data/utils/ExtKt;->trace(I)Ljava/lang/String;
+007a: move-result-object v2
+007c: iget-object v5, v0, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->$devices Ljava/util/List;
+0080: invoke-interface v5, Ljava/util/List;->iterator()Ljava/util/Iterator;
+0086: move-result-object v5
+0088: move-object v14, v0
+008a: move-object v13, v2
+008c: move-object v2, v5
+008e: invoke-interface v2, Ljava/util/Iterator;->hasNext()Z
+0094: move-result v5
+0096: if-eqz v5, +0d9h
+009a: invoke-interface v2, Ljava/util/Iterator;->next()Ljava/lang/Object;
+00a0: move-result-object v5
+00a2: move-object v15, v5
+00a4: check-cast v15, Lcom/lepro/data/room/entity/DeviceEntity;
+00a8: iget v5, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->$brightness I
+00ac: invoke-static v15, v5, v4, Lcom/lepro/iotCore/utils/ext/DeviceExtKt;->bright(Lcom/lepro/data/room/entity/DeviceEntity; I Z)I
+00b2: move-result v12
+00b4: sget-object v5, Lcom/lepro/base/utils/LogUtil;->INSTANCE Lcom/lepro/base/utils/LogUtil;
+00b8: invoke-virtual v15, Lcom/lepro/data/room/entity/DeviceEntity;->getSeries()Ljava/lang/String;
+00be: move-result-object v6
+00c0: invoke-static v6, Lcom/lepro/data/utils/ExtKt;->config(Ljava/lang/String;)Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;
+00c6: move-result-object v6
+00c8: invoke-virtual v6, Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;->getEffect()Ljava/lang/String;
+00ce: move-result-object v6
+00d0: new-instance v7, Ljava/lang/StringBuilder;
+00d4: invoke-direct v7, Ljava/lang/StringBuilder;-><init>()V
+00da: const-string v8, "setBrightness, effect: "
+00de: invoke-virtual v7, v8, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+00e4: invoke-virtual v7, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+00ea: invoke-virtual v7, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+00f0: move-result-object v6
+00f2: const-string v7, "LightBaseActivity"
+00f6: filled-new-array v7, v6, [Ljava/lang/Object;
+00fc: move-result-object v6
+00fe: invoke-virtual v5, v6, Lcom/lepro/base/utils/LogUtil;->d([Ljava/lang/Object;)V
+0104: invoke-virtual v15, Lcom/lepro/data/room/entity/DeviceEntity;->getSeries()Ljava/lang/String;
+010a: move-result-object v5
+010c: invoke-static v5, Lcom/lepro/data/utils/ExtKt;->config(Ljava/lang/String;)Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;
+0112: move-result-object v5
+0114: invoke-virtual v5, Lcom/lepro/data/network/entity/product/ConfigsResponseEntityItem;->getEffect()Ljava/lang/String;
+011a: move-result-object v5
+011c: const-string v6, "smartbulb"
+0120: invoke-static v5, v6, Lkotlin/jvm/internal/Intrinsics;->areEqual(Ljava/lang/Object; Ljava/lang/Object;)Z
+0126: move-result v5
+0128: if-eqz v5, +03eh
+012c: iget-object v5, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->$dp6Res Ljava/lang/String;
+0130: sget-object v6, Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp6Scene;->Companion Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp6Scene$Companion;
+0134: invoke-virtual v6, v5, Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp6Scene$Companion;->fromProtocolString(Ljava/lang/String;)Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp6Scene;
+013a: move-result-object v5
+013c: invoke-static v15, v12, v4, Lcom/lepro/iotCore/utils/ext/DeviceExtKt;->bright(Lcom/lepro/data/room/entity/DeviceEntity; I Z)I
+0142: move-result v6
+0144: invoke-virtual v5, v6, Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp6Scene;->setBrightness(I)Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp6Scene;
+014a: move-result-object v5
+014c: iget-object v6, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->this$0 Lcom/lepro/lamp/ui/base/LightBaseActivity;
+0150: sget-object v7, Lcom/lepro/iotCore/ble/protocol/RequestBuilder;->INSTANCE Lcom/lepro/iotCore/ble/protocol/RequestBuilder;
+0154: invoke-virtual v7, Lcom/lepro/iotCore/ble/protocol/RequestBuilder;->set()Lcom/lepro/iotCore/ble/protocol/SetRequestBuilder;
+015a: move-result-object v7
+015c: sget-object v8, Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp2WorkMode;->SCENE Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp2WorkMode;
+0160: invoke-virtual v7, v8, Lcom/lepro/iotCore/ble/protocol/SetRequestBuilder;->dp2WorkMode(Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp2WorkMode;)Lcom/lepro/iotCore/ble/protocol/SetRequestBuilder;
+0166: move-result-object v7
+0168: invoke-virtual v7, v5, Lcom/lepro/iotCore/ble/protocol/SetRequestBuilder;->dp6Scene(Lcom/lepro/iotCore/ble/protocol/dpFormat/Dp6Scene;)Lcom/lepro/iotCore/ble/protocol/SetRequestBuilder;
+016e: move-result-object v5
+0170: invoke-virtual v5, Lcom/lepro/iotCore/ble/protocol/SetRequestBuilder;->build()Lcom/lepro/iotCore/ble/protocol/SetRequest;
+0176: move-result-object v5
+0178: invoke-virtual v5, Lcom/lepro/iotCore/ble/protocol/SetRequest;->toProtocolString()Ljava/lang/String;
+017e: move-result-object v5
+0180: new-instance v7, Lcom/lepro/lamp/ui/base/f2;
+0184: invoke-direct v7, v15, v12, v13, Lcom/lepro/lamp/ui/base/f2;-><init>(Lcom/lepro/data/room/entity/DeviceEntity; I Ljava/lang/String;)V
+018a: iput-object v13, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->L$0 Ljava/lang/Object;
+018e: iput-object v2, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->L$1 Ljava/lang/Object;
+0192: iput v4, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->label I
+0196: invoke-static v6, v15, v5, v7, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity;->i1(Lcom/lepro/lamp/ui/base/LightBaseActivity; Lcom/lepro/data/room/entity/DeviceEntity; Ljava/lang/String; Lkotlin/jvm/functions/Function0; Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+019c: move-result-object v5
+019e: if-ne v5, v1, -088h
+01a2: return-object v1
+01a4: iget-object v11, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->this$0 Lcom/lepro/lamp/ui/base/LightBaseActivity;
+01a8: sget-object v5, Lcom/lepro/base/utils/GsonUtils;->INSTANCE Lcom/lepro/base/utils/GsonUtils;
+01ac: invoke-virtual v5, Lcom/lepro/base/utils/GsonUtils;->getGson()Lcom/google/gson/Gson;
+01b2: move-result-object v10
+01b4: new-instance v9, Lcom/lepro/iotCore/mqtt/model/DpRGBicBrightValue;
+01b8: const/4 v6, 2
+01ba: const/16 v16, 0
+01be: const/16 v17, 0
+01c2: const/16 v18, 24
+01c6: const/16 v19, 0
+01ca: move-object v5, v9
+01cc: move v7, v12
+01ce: move-object v8, v13
+01d0: move-object v4, v9
+01d2: move-object/from16 v9, v16
+01d6: move-object v3, v10
+01d8: move-object/from16 v10, v17
+01dc: move-object/from16 v20, v11
+01e0: move/from16 v11, v18
+01e4: move/from16 v17, v12
+01e8: move-object/from16 v12, v19
+01ec: invoke-direct/range v5 ... v12, Lcom/lepro/iotCore/mqtt/model/DpRGBicBrightValue;-><init>(I I Ljava/lang/String; Ljava/lang/String; Ljava/lang/Integer; I Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+01f2: invoke-virtual v3, v4, Lcom/google/gson/Gson;->toJson(Ljava/lang/Object;)Ljava/lang/String;
+01f8: move-result-object v3
+01fa: const-string v4, "toJson(...)"
+01fe: invoke-static v3, v4, Lkotlin/jvm/internal/Intrinsics;->checkNotNullExpressionValue(Ljava/lang/Object; Ljava/lang/String;)V
+0204: iget-object v6, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->this$0 Lcom/lepro/lamp/ui/base/LightBaseActivity;
+0208: iget-wide v10, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->$groupId J
+020c: new-instance v4, Lcom/lepro/lamp/ui/base/g2;
+0210: move-object v5, v4
+0212: move-object v7, v15
+0214: move/from16 v8, v17
+0218: move-object v9, v13
+021a: invoke-direct/range v5 ... v11, Lcom/lepro/lamp/ui/base/g2;-><init>(Lcom/lepro/lamp/ui/base/LightBaseActivity; Lcom/lepro/data/room/entity/DeviceEntity; I Ljava/lang/String; J)V
+0220: iput-object v13, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->L$0 Ljava/lang/Object;
+0224: iput-object v2, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->L$1 Ljava/lang/Object;
+0228: const/4 v5, 2
+022a: iput v5, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity$setBrightness$1;->label I
+022e: move-object/from16 v6, v20
+0232: invoke-static v6, v15, v3, v4, v14, Lcom/lepro/lamp/ui/base/LightBaseActivity;->i1(Lcom/lepro/lamp/ui/base/LightBaseActivity; Lcom/lepro/data/room/entity/DeviceEntity; Ljava/lang/String; Lkotlin/jvm/functions/Function0; Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+0238: move-result-object v3
+023a: if-ne v3, v1, +003h
+023e: return-object v1
+0240: move v3, v5
+0242: const/4 v4, 1
+0244: goto/16 -0dbh
+0248: sget-object v1, Lkotlin/Unit;->INSTANCE Lkotlin/Unit;
+024c: return-object v1

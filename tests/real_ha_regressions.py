@@ -39,26 +39,17 @@ RUN_ID = str(time.time_ns())
 
 
 def _confirm_subscriptions(coordinator):
-    """Deliver successful broker grants for existing connection fixtures."""
+    """Advance scheduled pool callbacks in HA-loop order, then deliver grants."""
     client = coordinator.client
     for did, device in list(getattr(coordinator, "devices", {}).items()):
-        series = str(device.get("series") or "").upper()
-        published = any(
-            (item[0] if isinstance(item, tuple) else item) == f"le/{did}/prp/get"
-            for item in getattr(client, "messages", getattr(client, "publishes", []))
-        )
-        if series.startswith("S1-") and not published:
-            coordinator._run_s1_start(client, did)
-    for did, device in list(getattr(coordinator, "devices", {}).items()):
-        series = str(device.get("series") or "").upper()
-        subscribed = any(
-            (topic[0] if isinstance(topic, tuple) else topic).startswith(f"le/{did}/prp/")
-            for topic in getattr(client, "subscriptions", [])
-        )
-        if series.startswith("S1-") and not subscribed:
-            coordinator._subscribe_device(client, did)
-    for mid in list(getattr(coordinator, "_subscription_devices", {})):
-        coordinator._on_subscribe(client, None, mid, [0], None)
+        if str(device.get("series") or "").upper() != "BC1":
+            coordinator.hass.loop.call_soon_threadsafe(coordinator._run_pool_start, client, did)
+            coordinator.hass.loop.call_soon_threadsafe(coordinator._subscribe_device, client, did)
+
+    def grant():
+        for mid in list(getattr(coordinator, "_subscription_devices", {})):
+            coordinator._on_subscribe(client, None, mid, [0] * 4, None)
+    coordinator.hass.loop.call_soon_threadsafe(grant)
 
 
 class Broker:
@@ -72,7 +63,10 @@ class Broker:
         return SimpleNamespace(rc=0)
 
     def subscribe(self, topic, qos=0):
-        self.subscriptions.append(topic)
+        if isinstance(topic, list):
+            self.subscriptions.extend(item[0] for item in topic)
+        else:
+            self.subscriptions.append(topic)
         return (0, len(self.subscriptions))
 
     def disconnect(self):
@@ -2354,16 +2348,16 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         await self.report("plug", None, suffix="setr", id=identifier, c=1)
         self.assertNotIn(identifier, self.co._pending_commands)
         self.assertNotIn("plug", self.co.states)
-        self.assertEqual(self.broker.messages[-1][0], "le/plug/prp/get")
+        self.assertEqual(self.broker.messages[-1][0], "le/plug/prp/set")
         await self.report("plug", {"d1": 1})
         self.assertEqual(self.co.states["plug"]["d1"], 1)
 
-    async def test_command_timeout_only_queries_and_cleanup_cancels_timers(self):
+    async def test_command_timeout_does_not_invent_queries_and_cleanup_cancels_timers(self):
         await self.hass.async_add_executor_job(self.co.command, "plug", {"d1": 0})
         await asyncio.sleep(0)
         identifier = self.broker.messages[-1][1]["id"]
         self.co._expire_command(identifier)
-        self.assertEqual(self.broker.messages[-1][0], "le/plug/prp/get")
+        self.assertEqual(self.broker.messages[-1][0], "le/plug/prp/set")
         self.assertTrue(self.co._command_timers)
         await self.co.async_stop()
         self.assertFalse(self.co._command_timers)

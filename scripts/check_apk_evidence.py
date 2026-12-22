@@ -77,7 +77,7 @@ def verify(apk: Path, decompiled: Path) -> None:
     expected_ids = {
         item["pid"]: item["series"]
         for item in series_catalog
-        if item.get("series") == "E1-30"
+        if item.get("series") in {"E1-30", "E1-60", "E1-90"}
     }
     if catalog.E1_PRODUCT_SERIES != expected_ids:
         raise ValueError("E1 product identity map differs from the APK catalog")

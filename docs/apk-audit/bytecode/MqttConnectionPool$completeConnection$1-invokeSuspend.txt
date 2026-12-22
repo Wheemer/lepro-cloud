@@ -1,0 +1,86 @@
+0000: invoke-static Lkotlin/coroutines/intrinsics/IntrinsicsKt;->getCOROUTINE_SUSPENDED()Ljava/lang/Object;
+0006: move-result-object v0
+0008: iget v1, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->label I
+000c: const/4 v2, 2
+000e: const/4 v3, 1
+0010: if-eqz v1, +01eh
+0014: if-eq v1, v3, +018h
+0018: if-ne v1, v2, +00eh
+001c: iget v0, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->I$1 I
+0020: iget v1, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->I$0 I
+0024: iget-object v2, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->L$0 Ljava/lang/Object;
+0028: check-cast v2, Ljava/util/List;
+002c: invoke-static v11, Lkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
+0032: goto +6ch
+0034: new-instance v11, Ljava/lang/IllegalStateException;
+0038: const-string v0, "call to 'resume' before 'invoke' with coroutine"
+003c: invoke-direct v11, v0, Ljava/lang/IllegalStateException;-><init>(Ljava/lang/String;)V
+0042: throw v11
+0044: invoke-static v11, Lkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
+004a: goto +fh
+004c: invoke-static v11, Lkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
+0052: sget-object v11, Lcom/lepro/data/access/LocalRepository;->INSTANCE Lcom/lepro/data/access/LocalRepository;
+0056: iput v3, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->label I
+005a: invoke-virtual v11, v10, Lcom/lepro/data/access/LocalRepository;->getDeviceList(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+0060: move-result-object v11
+0062: if-ne v11, v0, +003h
+0066: return-object v0
+0068: check-cast v11, Ljava/util/List;
+006c: iget v1, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->$index I
+0070: if-nez v1, +00ch
+0074: iget-object v1, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->this$0 Lcom/lepro/iotCore/mqtt/MqttConnectionPool;
+0078: invoke-virtual v1, Lcom/lepro/iotCore/mqtt/MqttConnectionPool;->subscribeToken()V
+007e: iget-object v1, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->this$0 Lcom/lepro/iotCore/mqtt/MqttConnectionPool;
+0082: invoke-virtual v1, v3, Lcom/lepro/iotCore/mqtt/MqttConnection;->m(Z)V
+0088: iget v1, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->$index I
+008c: mul-int/lit8 v1, v1, 10
+0090: add-int/lit8 v4, v1, 10
+0094: invoke-interface v11, Ljava/util/List;->size()I
+009a: move-result v5
+009c: invoke-static v4, v5, Lkotlin/ranges/RangesKt;->coerceAtMost(I I)I
+00a2: move-result v4
+00a4: move v5, v1
+00a6: if-ge v5, v4, +01fh
+00aa: invoke-interface v11, v5, Ljava/util/List;->get(I)Ljava/lang/Object;
+00b0: move-result-object v6
+00b2: check-cast v6, Lcom/lepro/data/room/entity/DeviceEntity;
+00b6: invoke-virtual v6, Lcom/lepro/data/room/entity/DeviceEntity;->getControl()I
+00bc: move-result v7
+00be: if-le v7, v3, +010h
+00c2: iget-object v7, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->this$0 Lcom/lepro/iotCore/mqtt/MqttConnectionPool;
+00c6: invoke-virtual v6, Lcom/lepro/data/room/entity/DeviceEntity;->getDid()Ljava/lang/String;
+00cc: move-result-object v8
+00ce: const/4 v9, 0
+00d0: invoke-virtual v6, Lcom/lepro/data/room/entity/DeviceEntity;->getSeries()Ljava/lang/String;
+00d6: move-result-object v6
+00d8: invoke-virtual v7, v8, v9, v6, Lcom/lepro/iotCore/mqtt/MqttConnectionPool;->subscribe(Ljava/lang/String; I Ljava/lang/String;)V
+00de: add-int/lit8 v5, v5, 1
+00e2: goto -1eh
+00e4: iput-object v11, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->L$0 Ljava/lang/Object;
+00e8: iput v1, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->I$0 I
+00ec: iput v4, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->I$1 I
+00f0: iput v2, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->label I
+00f4: const-wide/16 v5, 100
+00f8: invoke-static v5, v6, v10, Lkotlinx/coroutines/DelayKt;->b(J Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+00fe: move-result-object v2
+0100: if-ne v2, v0, +003h
+0104: return-object v0
+0106: move-object v2, v11
+0108: move v0, v4
+010a: if-ge v1, v0, +01eh
+010e: invoke-interface v2, v1, Ljava/util/List;->get(I)Ljava/lang/Object;
+0114: move-result-object v11
+0116: check-cast v11, Lcom/lepro/data/room/entity/DeviceEntity;
+011a: invoke-virtual v11, Lcom/lepro/data/room/entity/DeviceEntity;->getControl()I
+0120: move-result v4
+0122: if-le v4, v3, +00fh
+0126: iget-object v4, v10, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$completeConnection$1;->this$0 Lcom/lepro/iotCore/mqtt/MqttConnectionPool;
+012a: invoke-virtual v11, Lcom/lepro/data/room/entity/DeviceEntity;->getDid()Ljava/lang/String;
+0130: move-result-object v5
+0132: invoke-virtual v11, Lcom/lepro/data/room/entity/DeviceEntity;->getSeries()Ljava/lang/String;
+0138: move-result-object v11
+013a: invoke-virtual v4, v5, v11, Lcom/lepro/iotCore/mqtt/MqttConnectionPool;->searchStatus(Ljava/lang/String; Ljava/lang/String;)V
+0140: add-int/lit8 v1, v1, 1
+0144: goto -1dh
+0146: sget-object v11, Lkotlin/Unit;->INSTANCE Lkotlin/Unit;
+014a: return-object v11

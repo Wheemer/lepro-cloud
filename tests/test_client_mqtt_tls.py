@@ -61,17 +61,17 @@ def _confirm_subscriptions(coordinator):
     """Deliver successful broker grants for existing connection fixtures."""
     client = coordinator.client
     for did, device in list(getattr(coordinator, "devices", {}).items()):
-        if str(device.get("series", "")).upper().startswith("S1-") and not any(
+        if str(device.get("series", "")).upper() != "BC1" and not any(
             topic == f"le/{did}/prp/get" for topic, _payload, _qos in client.publishes
         ):
-            coordinator._run_s1_start(client, did)
+            coordinator._run_pool_start(client, did)
     for did, device in list(getattr(coordinator, "devices", {}).items()):
-        if str(device.get("series", "")).upper().startswith("S1-") and not any(
+        if str(device.get("series", "")).upper() != "BC1" and not any(
             topic.startswith(f"le/{did}/prp/") for topic, _qos in client.subscriptions
         ):
             coordinator._subscribe_device(client, did)
     for mid in list(getattr(coordinator, "_subscription_devices", {})):
-        coordinator._on_subscribe(client, None, mid, [0], None)
+        coordinator._on_subscribe(client, None, mid, [0] * 4, None)
 
 
 class RecordingMqttClient:
@@ -94,8 +94,14 @@ class RecordingMqttClient:
     def connect_async(self, host: str, port: int, keepalive: int) -> None:
         self.connected_to = (host, port, keepalive)
 
-    def subscribe(self, topic: str, qos: int) -> tuple[int, int]:
-        self.subscriptions.append((topic, qos))
+    def subscribe(self, topic, qos=0) -> tuple[int, int]:
+        if not hasattr(self, "subscription_batches"):
+            self.subscription_batches = []
+        self.subscription_batches.append(topic)
+        if isinstance(topic, list):
+            self.subscriptions.extend(topic)
+        else:
+            self.subscriptions.append((topic, qos))
         return (0, len(self.subscriptions))
 
     def publish(self, topic: str, payload: str, qos: int) -> None:
@@ -220,7 +226,7 @@ def test_bc1_startup_retry_probes_only_bulbs_without_state(scene_topic):
         )
         assert coordinator.device_available(did)
         assert coordinator.states[did]["d1"] == 0
-        assert json.loads(broker.publishes[-1][1])["d"] == ["d6"]
+        assert all(json.loads(message)["d"] != ["d6"] for _topic, message, _qos in broker.publishes)
     assert coordinator._devices_missing_initial_state() == set()
 
 
@@ -275,7 +281,7 @@ def test_bc1_power_probes_continue_every_40_seconds_and_stop_on_off_report():
     before = len(scheduled)
     handle.callback(*handle.args)
     assert len(scheduled) == before
-    assert len(broker.publishes) == 7  # Includes the deferred d6 query.
+    assert len(broker.publishes) == 6  # A power reply does not invent a d6 query.
     assert co.states["2"]["d1"] == 0
 
 
@@ -393,11 +399,9 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
     else:
         assert topic == "le/123/prp/get"
-        assert request["id"] == 0
+        assert type(request["id"]) is int and 0 <= request["id"] < 1_000_000_000
         assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-        assert payload == (
-            '{"id":0,"d":["online","d1","d2","d3","d4","d5","d50","d52"]}'
-        )
+        assert payload == json.dumps(request, separators=(",", ":"))
         assert not getattr(coordinator, "_s1_read_timers", {})
         assert mqtt_client.publishes[1] == (
             "le/123/prp/dsr/app/get",
@@ -462,7 +466,7 @@ def test_s1_control_three_startup_adds_apk_search_device(series) -> None:
     coordinator._schedule_device_updates = lambda: None
     coordinator.client = mqtt_client
     coordinator._on_connect(mqtt_client, None, None, 0, None)
-    coordinator._run_s1_start(mqtt_client, "123")
+    coordinator._run_pool_start(mqtt_client, "123")
     coordinator._subscribe_device(mqtt_client, "123")
     assert mqtt_client.publishes[1:] == [
         ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0),
@@ -478,7 +482,7 @@ def test_s1_control_three_startup_adds_apk_search_device(series) -> None:
     assert len(mqtt_client.publishes) == before
 
 
-def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> None:
+def test_mqtt_pool_request_does_not_invent_scene_fields_for_unlisted_series() -> None:
     client_module = _load_client_module()
     mqtt_client = RecordingMqttClient()
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
@@ -516,7 +520,7 @@ def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> No
 
     _confirm_subscriptions(coordinator)
     request = json.loads(mqtt_client.publishes[0][1])
-    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
+    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5"]
 
 
 def test_s1_search_status_ignores_scene_datapoints() -> None:
@@ -729,42 +733,19 @@ def test_bc1_full_probe_still_runs_when_power_probe_cannot_be_queued(failure):
     ]
 
 
-def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
-    module = _load_client_module()
-    co = module.LeproCoordinator.__new__(module.LeproCoordinator)
-    co.capture_reports = {}
-    co._capture_queries = {}
-    co._capture_untagged = {}
-    co.client = RecordingMqttClient()
-    co.devices = {
-        "101": {"type": 1, "series": "S1-30"},
-        "102": {"type": 1, "series": "S1-5"},
-        "103": {"type": 2, "series": "P1"},
-    }
+def test_idle_refresh_does_not_probe_non_bc1_but_still_accepts_reports():
+    _, co = _subscription_coordinator()
+    co.devices = {"102": {"series": "S1-5", "type": 1}, "103": {"series": "P1", "type": 2}}
     co.connected = True
-    co._stopping = False
-    co._fresh = {"101", "102"}
-    co.states = {"101": {"online": 1}, "102": {"online": 0}}
-    co.listeners = set()
-    co.hass = types.SimpleNamespace(
-        loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
-    )
     co._probe_unavailable_lights()
-    assert [topic for topic, _, _ in co.client.publishes] == ["le/103/prp/get"]
-    co._on_message(
-        co.client,
-        None,
-        types.SimpleNamespace(
-            topic="le/102/prp/dsr/app/getr", payload=b'{"d":{"d1":0}}'
-        ),
-    )
+    assert co.client.publishes == []
+    co._on_message(co.client, None, types.SimpleNamespace(
+        topic="le/102/prp/dsr/app/getr", payload=b'{"d":{"d1":0}}'
+    ))
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert [topic for topic, _, _ in co.client.publishes] == [
-        "le/103/prp/get",
-        "le/103/prp/get",
-    ]
+    assert co.client.publishes == []
 
 
 def test_read_send_and_subscription_diagnostics_are_correlatable_and_private(caplog):
@@ -947,12 +928,12 @@ def test_startup_waits_for_each_devices_complete_subscription_grant():
     assert co.client.publishes == []
     mids = sorted(co._pending_device_subscriptions["1"])
     for mid in mids[:-1]:
-        co._on_subscribe(co.client, None, mid, [0], None)
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
         assert co.client.publishes == []
-    co._on_subscribe(co.client, None, mids[-1], [0], None)
+    co._on_subscribe(co.client, None, mids[-1], [0] * 4, None)
     assert len(co.client.publishes) == 4
     assert all(topic.startswith("le/1/") for topic, _, _ in co.client.publishes)
-    co._on_subscribe(co.client, None, mids[-1], [0], None)
+    co._on_subscribe(co.client, None, mids[-1], [0] * 4, None)
     assert len(co.client.publishes) == 4
     _confirm_subscriptions(co)
     assert any(topic.startswith("le/2/") for topic, _, _ in co.client.publishes)
@@ -965,7 +946,7 @@ def test_rejected_or_empty_subscription_grant_never_starts_reads(codes):
     mids = list(co._subscription_devices)
     co._on_subscribe(co.client, None, mids[0], codes, None)
     for mid in mids[1:]:
-        co._on_subscribe(co.client, None, mid, [0], None)
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
     assert co.client.publishes == []
     assert co._subscriptions_failed
     assert not co.connected
@@ -1012,38 +993,23 @@ def test_reconnect_requires_new_grants_and_ignores_old_client_and_mid():
     co.client = RecordingMqttClient()
     co._on_connect(co.client, None, None, 0, None)
     for mid in list(co._subscription_devices):
-        co._on_subscribe(old_client, None, mid, [0], None)
-    co._on_subscribe(co.client, None, 999, [0], None)
+        co._on_subscribe(old_client, None, mid, [0] * 4, None)
+    co._on_subscribe(co.client, None, 999, [0] * 4, None)
     assert co.client.publishes == []
     _confirm_subscriptions(co)
     assert len(co.client.publishes) == 8
 
 
-def test_quiet_lights_and_plugs_get_bounded_reads_without_becoming_offline(monkeypatch):
-    module, co = _subscription_coordinator()
-    co.devices = {"1": {"series": "S1-5", "type": 1}, "2": {"series": "P1", "type": 2}}
+def test_quiet_lights_and_plugs_do_not_trigger_invented_periodic_reads():
+    _, co = _subscription_coordinator()
+    co.devices = {"1": {"series": "E1-60", "type": 1}, "2": {"series": "P1", "type": 2}}
+    co.connected = True
     co.states = {did: {"d1": 0, "online": 1} for did in co.devices}
     co._fresh = set(co.devices)
-    co.connected = True
-    co._last_report_at = {"1": 0, "2": 0}
-    clock = [301]
-    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+    co._last_report_at = {did: 0 for did in co.devices}
     co._probe_unavailable_lights()
-    assert {topic.split("/")[1] for topic, _, _ in co.client.publishes} == {"2"}
-    count = len(co.client.publishes)
-    co._probe_unavailable_lights()
-    assert len(co.client.publishes) == count
+    assert co.client.publishes == []
     assert all(co.device_available(did) for did in co.devices)
-    assert all(co.states[did]["d1"] == 0 for did in co.devices)
-    co._apply_report("1", {"d1": 0, "online": 1})
-    clock[0] = 600
-    co._probe_unavailable_lights()
-    assert len(co.client.publishes) == count
-    clock[0] = 602
-    co._probe_unavailable_lights()
-    assert len(co.client.publishes) > count
-    assert all(topic.endswith("/get") for topic, _, _ in co.client.publishes)
-    assert all(topic.split("/")[1] == "2" for topic, _, _ in co.client.publishes)
 
 
 def test_early_reports_cannot_bypass_subscription_barrier_or_cancel_timeout():
@@ -1059,15 +1025,12 @@ def test_early_reports_cannot_bypass_subscription_barrier_or_cancel_timeout():
     assert not co.connected
 
 
-def test_unanswered_plug_is_retried_during_maintenance_without_optimistic_state():
+def test_unanswered_plug_does_not_trigger_an_invented_periodic_read():
     _, co = _subscription_coordinator()
     co.devices = {"1": {"series": "P1", "type": 2}}
     co.connected = True
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 1
-    topic, payload, _ = co.client.publishes[0]
-    assert topic == "le/1/prp/get"
-    assert "d1" in json.loads(payload)["d"]
+    assert co.client.publishes == []
     assert not co.device_available("1")
     assert co.states == {}
 
@@ -1173,9 +1136,9 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     assert delay == 0.1
     callback(*args)
     sent = co.client.publishes
-    assert sent[0][1] == (
-        '{"id":0,"d":["online","d1","d2","d3","d4","d5","d50","d52"]}'
-    )
+    request = json.loads(sent[0][1])
+    assert 0 <= request["id"] < 1_000_000_000
+    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
     assert " " not in sent[0][1]
     assert sent[0][0] == "le/123/prp/get"
     assert len(sent) == 1
@@ -1247,8 +1210,8 @@ def test_mqtt_connect_subscribes_only_the_apk_reply_topics(debug, caplog):
     with caplog.at_level(logging.DEBUG if debug else logging.INFO):
         co._on_connect(co.client, None, None, 0, None)
         co._subscribe_device(co.client, "private-device")
-        assert ("le/private-device/prp/#", 0) not in co.client.subscriptions
-        assert co.client.subscriptions == [
+        assert (("le/private-device/prp/#", 0) in co.client.subscriptions) is debug
+        assert [item for item in co.client.subscriptions if not item[0].endswith("/#")] == [
             ("le/private-device/prp/rpt", 0),
             ("le/private-device/prp/setr", 0),
             ("le/private-device/prp/getr", 0),

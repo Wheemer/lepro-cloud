@@ -1,0 +1,22 @@
+0000: move-object v1, v15
+0002: const-string v0, "deviceId"
+0006: invoke-static v15, v0, Lkotlin/jvm/internal/Intrinsics;->checkNotNullParameter(Ljava/lang/Object; Ljava/lang/String;)V
+000c: const-string v0, "seriesType"
+0010: move-object/from16 v3, v16
+0014: invoke-static v3, v0, Lkotlin/jvm/internal/Intrinsics;->checkNotNullParameter(Ljava/lang/Object; Ljava/lang/String;)V
+001a: sget-object v0, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->Companion Lcom/lepro/iotCore/mqtt/model/DpStatusData$Companion;
+001e: invoke-virtual v0, Lcom/lepro/iotCore/mqtt/model/DpStatusData$Companion;->getInstance()Lcom/lepro/iotCore/mqtt/model/DpStatusData;
+0024: move-result-object v4
+0026: invoke-virtual v4, v15, Lcom/lepro/iotCore/mqtt/model/DpStatusData;->setDeviceId(Ljava/lang/String;)V
+002c: const/4 v2, 2
+002e: const-wide/16 v5, 0
+0032: const/4 v7, 0
+0034: const/4 v8, 0
+0036: const/4 v9, 0
+0038: const/4 v10, 0
+003a: const/4 v11, 0
+003c: const/16 v12, 880
+0040: const/4 v13, 0
+0042: move-object v0, v14
+0044: invoke-static/range v0 ... v13, Lcom/lepro/iotCore/mqtt/MqttConnection;->publish$default(Lcom/lepro/iotCore/mqtt/MqttConnection; Ljava/lang/String; I Ljava/lang/String; Ljava/lang/Object; J I I I Lz9/i; Z I Ljava/lang/Object;)V
+004a: return-void 

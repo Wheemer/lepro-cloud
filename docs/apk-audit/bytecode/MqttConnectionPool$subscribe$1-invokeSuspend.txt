@@ -1,0 +1,103 @@
+0000: invoke-static Lkotlin/coroutines/intrinsics/IntrinsicsKt;->getCOROUTINE_SUSPENDED()Ljava/lang/Object;
+0006: move-result-object v0
+0008: iget v1, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->label I
+000c: const/4 v2, 0
+000e: const/4 v3, 2
+0010: const-string v4, "MqttConnectionPool"
+0014: const/4 v5, 0
+0016: const/4 v6, 1
+0018: if-eqz v1, +014h
+001c: if-ne v1, v6, +00ah
+0020: iget-object v0, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->L$0 Ljava/lang/Object;
+0024: check-cast v0, Lorg/eclipse/paho/android/service/MqttAndroidClient;
+0028: invoke-static v14, Lkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
+002e: goto +2ch
+0030: new-instance v14, Ljava/lang/IllegalStateException;
+0034: const-string v0, "call to 'resume' before 'invoke' with coroutine"
+0038: invoke-direct v14, v0, Ljava/lang/IllegalStateException;-><init>(Ljava/lang/String;)V
+003e: throw v14
+0040: invoke-static v14, Lkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
+0046: iget-object v14, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->this$0 Lcom/lepro/iotCore/mqtt/MqttConnectionPool;
+004a: iget-object v1, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->$deviceId Ljava/lang/String;
+004e: invoke-static v14, v1, v5, v3, v2, Lcom/lepro/iotCore/mqtt/MqttConnectionPool;->I(Lcom/lepro/iotCore/mqtt/MqttConnectionPool; Ljava/lang/String; Z I Ljava/lang/Object;)Lorg/eclipse/paho/android/service/MqttAndroidClient;
+0054: move-result-object v14
+0056: if-nez v14, +00ah
+005a: iget-object v14, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->this$0 Lcom/lepro/iotCore/mqtt/MqttConnectionPool;
+005e: iget-object v1, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->$deviceId Ljava/lang/String;
+0062: invoke-static v14, v1, Lcom/lepro/iotCore/mqtt/MqttConnectionPool;->access$connectMqtt(Lcom/lepro/iotCore/mqtt/MqttConnectionPool; Ljava/lang/String;)Lorg/eclipse/paho/android/service/MqttAndroidClient;
+0068: move-result-object v14
+006a: iput-object v14, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->L$0 Ljava/lang/Object;
+006e: iput v6, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->label I
+0072: const-wide/16 v7, 200
+0076: invoke-static v7, v8, v13, Lkotlinx/coroutines/DelayKt;->b(J Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+007c: move-result-object v1
+007e: if-ne v1, v0, +003h
+0082: return-object v0
+0084: move-object v0, v14
+0086: iget-object v14, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->this$0 Lcom/lepro/iotCore/mqtt/MqttConnectionPool;
+008a: iget-object v1, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->$deviceId Ljava/lang/String;
+008e: iget-object v7, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->$seriesType Ljava/lang/String;
+0092: invoke-virtual v14, v1, v7, Lcom/lepro/iotCore/mqtt/MqttConnection;->a(Ljava/lang/String; Ljava/lang/String;)[Ljava/lang/String;
+0098: move-result-object v14
+009a: array-length v1, v14
+009c: new-array v7, v1, [I
+00a0: move v8, v5
+00a2: if-ge v8, v1, +009h
+00a6: iget v9, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->$qos I
+00aa: aput v9, v7, v8
+00ae: add-int/lit8 v8, v8, 1
+00b2: goto -8h
+00b4: sget-object v1, Lcom/lepro/base/utils/LogUtil;->INSTANCE Lcom/lepro/base/utils/LogUtil;
+00b8: new-array v3, v3, [Ljava/lang/Object;
+00bc: aput-object v4, v3, v5
+00c0: iget-object v5, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->$deviceId Ljava/lang/String;
+00c4: iget-object v8, v13, Lcom/lepro/iotCore/mqtt/MqttConnectionPool$subscribe$1;->$seriesType Ljava/lang/String;
+00c8: invoke-static v14, Lkotlin/collections/ArraysKt;->toList([Ljava/lang/Object;)Ljava/util/List;
+00ce: move-result-object v9
+00d0: invoke-static v7, Lkotlin/collections/ArraysKt;->toList([I)Ljava/util/List;
+00d6: move-result-object v10
+00d8: if-eqz v0, +00ah
+00dc: invoke-virtual v0, Lorg/eclipse/paho/android/service/MqttAndroidClient;->m0()Z
+00e2: move-result v2
+00e4: invoke-static v2, Lkotlin/coroutines/jvm/internal/Boxing;->boxBoolean(Z)Ljava/lang/Boolean;
+00ea: move-result-object v2
+00ec: new-instance v11, Ljava/lang/StringBuilder;
+00f0: invoke-direct v11, Ljava/lang/StringBuilder;-><init>()V
+00f6: const-string v12, "subscribe all topic, deviceId:"
+00fa: invoke-virtual v11, v12, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0100: invoke-virtual v11, v5, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0106: const-string v5, ", seriesType:"
+010a: invoke-virtual v11, v5, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0110: invoke-virtual v11, v8, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0116: const-string v5, ", topics:"
+011a: invoke-virtual v11, v5, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0120: invoke-virtual v11, v9, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+0126: const-string v5, ", qosS:"
+012a: invoke-virtual v11, v5, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0130: invoke-virtual v11, v10, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+0136: const-string v5, ", isConnected:"
+013a: invoke-virtual v11, v5, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0140: invoke-virtual v11, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+0146: invoke-virtual v11, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+014c: move-result-object v2
+014e: aput-object v2, v3, v6
+0152: invoke-virtual v1, v3, Lcom/lepro/base/utils/LogUtil;->v([Ljava/lang/Object;)V
+0158: if-eqz v0, +025h
+015c: invoke-virtual v0, v14, v7, Lorg/eclipse/paho/android/service/MqttAndroidClient;->z0([Ljava/lang/String; [I)Lz9/g;
+0162: goto +20h
+0164: move-exception v14
+0166: sget-object v0, Lcom/lepro/base/utils/LogUtil;->INSTANCE Lcom/lepro/base/utils/LogUtil;
+016a: invoke-virtual v14, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+0170: move-result-object v14
+0172: new-instance v1, Ljava/lang/StringBuilder;
+0176: invoke-direct v1, Ljava/lang/StringBuilder;-><init>()V
+017c: const-string v2, "subscribe all topic failed, e:"
+0180: invoke-virtual v1, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+0186: invoke-virtual v1, v14, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+018c: invoke-virtual v1, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+0192: move-result-object v14
+0194: filled-new-array v4, v14, [Ljava/lang/Object;
+019a: move-result-object v14
+019c: invoke-virtual v0, v14, Lcom/lepro/base/utils/LogUtil;->e([Ljava/lang/Object;)V
+01a2: sget-object v14, Lkotlin/Unit;->INSTANCE Lkotlin/Unit;
+01a6: return-object v14

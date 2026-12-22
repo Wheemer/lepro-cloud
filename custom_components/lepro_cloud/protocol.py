@@ -5,7 +5,7 @@ from __future__ import annotations
 import colorsys
 import math
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from random import randrange
 from typing import Any
 
@@ -101,11 +101,10 @@ BULB_STATE_DATAPOINTS = (
 )
 RGBIC_STATE_DATAPOINTS = BULB_STATE_DATAPOINTS + ("d50", DP_RGBIC_BRIGHTNESS)
 RGBIC_LENGTH_STATE_DATAPOINTS = RGBIC_STATE_DATAPOINTS + ("d53",)
-# STV1 uses normal RGBIC state plus two user-configurable TV-strip settings.
-STV_STATE_DATAPOINTS = RGBIC_STATE_DATAPOINTS + ("d157", "d172")
-# P1 has two APK query paths: the plug UI requests d1/d100/d101/d102,
-# while the MQTT connection pool also requests d4/d5. Query their union.
-PLUG_STATE_DATAPOINTS = (DP_ONLINE, DP_ON, "d100", "d101", "d102", "d4", "d5")
+# Connection-pool queries must not be unions of separate app-screen reads.
+STV_STATE_DATAPOINTS = RGBIC_STATE_DATAPOINTS
+PLUG_STATE_DATAPOINTS = (DP_ONLINE, "d100", "d101", "d102", "d4", "d5")
+TV_SCREEN_DATAPOINTS = ("d2", "d52", "d53", "d150", "d151", "d153", "d154", "d157", "d172")
 
 
 def topic_online_probe(device_id: str) -> str:
@@ -161,9 +160,7 @@ def subscription_topics(device_id: str) -> tuple[str, ...]:
     )
 
 
-def state_datapoints_for_series(
-    series: Any, extra_datapoints: Collection[str] = ()
-) -> tuple[str, ...]:
+def state_datapoints_for_series(series: Any) -> tuple[str, ...]:
     """Return the APK's MQTT state query list for a product series."""
     name = str(series or "").upper()
     if name == "P1":
@@ -172,11 +169,11 @@ def state_datapoints_for_series(
         datapoints = RGBIC_LENGTH_STATE_DATAPOINTS
     elif name == "STV1":
         datapoints = STV_STATE_DATAPOINTS
-    elif name in RGBIC_MULTIPART_SCENE_SERIES or name in RGBIC_SERIES:
+    elif name in RGBIC_SERIES:
         datapoints = RGBIC_STATE_DATAPOINTS
     else:
         datapoints = BULB_STATE_DATAPOINTS
-    return tuple(dict.fromkeys((*datapoints, *extra_datapoints)))
+    return datapoints
 
 
 def is_complete_standard_state(state: Mapping[str, Any]) -> bool:

@@ -1,0 +1,13 @@
+0000: sget-object v0, Lcom/lepro/iotCore/AIotUtils;->INSTANCE Lcom/lepro/iotCore/AIotUtils;
+0004: invoke-virtual v10, Lcom/lepro/data/room/entity/DeviceEntity;->getDid()Ljava/lang/String;
+000a: move-result-object v1
+000c: const/4 v2, 0
+000e: const-wide/16 v5, -1
+0012: const/4 v7, 0
+0014: const/4 v8, 2
+0016: const/4 v9, 0
+0018: move v3, v11
+001a: move-object v4, v12
+001c: invoke-static/range v0 ... v9, Lcom/lepro/iotCore/AIotUtils;->rgbicBright$default(Lcom/lepro/iotCore/AIotUtils; Ljava/lang/String; I I Ljava/lang/String; J Z I Ljava/lang/Object;)V
+0022: sget-object v10, Lkotlin/Unit;->INSTANCE Lkotlin/Unit;
+0026: return-object v10

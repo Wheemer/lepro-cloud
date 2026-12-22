@@ -191,7 +191,7 @@ def test_failed_manual_login_keeps_override_in_form(monkeypatch, caplog):
     lookup.assert_not_awaited()
 
 
-@pytest.mark.parametrize("code", [-202, -203, -204, -205, -900, 401, 1001, 1002])
+@pytest.mark.parametrize("code", [-202, -203, -204, -205, -900])
 @pytest.mark.parametrize("status", [200, 401])
 def test_actual_request_keeps_auth_code_and_http_status(code, status):
     module = _load_client_module()

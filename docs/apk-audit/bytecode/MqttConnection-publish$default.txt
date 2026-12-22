@@ -1,0 +1,53 @@
+0000: move/from16 v0, v27
+0004: if-nez v28, +04fh
+0008: and-int/lit8 v1, v0, 16
+000c: if-eqz v1, +012h
+0010: invoke-static Ljava/lang/Math;->random()D
+0016: move-result-wide v1
+0018: const-wide/high16 v3, 4621819117588971520
+001c: const-wide/high16 v5, 4621256167635550208
+0020: invoke-static v3, v4, v5, v6, Ljava/lang/Math;->pow(D D)D
+0026: move-result-wide v3
+0028: mul-double/2addr v1, v3
+002a: double-to-long v1, v1
+002c: move-wide v8, v1
+002e: goto +3h
+0030: move-wide/from16 v8, v20
+0034: and-int/lit8 v1, v0, 32
+0038: const/4 v2, 0
+003a: if-eqz v1, +004h
+003e: move v10, v2
+0040: goto +3h
+0042: move/from16 v10, v22
+0046: and-int/lit8 v1, v0, 64
+004a: if-eqz v1, +004h
+004e: move v11, v2
+0050: goto +3h
+0052: move/from16 v11, v23
+0056: and-int/lit16 v1, v0, 128
+005a: if-eqz v1, +004h
+005e: move v12, v2
+0060: goto +3h
+0062: move/from16 v12, v24
+0066: and-int/lit16 v1, v0, 256
+006a: if-eqz v1, +005h
+006e: const/4 v1, 0
+0070: move-object v13, v1
+0072: goto +3h
+0074: move-object/from16 v13, v25
+0078: and-int/lit16 v0, v0, 512
+007c: if-eqz v0, +004h
+0080: move v14, v2
+0082: goto +3h
+0084: move/from16 v14, v26
+0088: move-object v3, v15
+008a: move-object/from16 v4, v16
+008e: move/from16 v5, v17
+0092: move-object/from16 v6, v18
+0096: move-object/from16 v7, v19
+009a: invoke-virtual/range v3 ... v14, Lcom/lepro/iotCore/mqtt/MqttConnection;->publish(Ljava/lang/String; I Ljava/lang/String; Ljava/lang/Object; J I I I Lz9/i; Z)V
+00a0: return-void 
+00a2: new-instance v0, Ljava/lang/UnsupportedOperationException;
+00a6: const-string v1, "Super calls with default arguments not supported in this target, function: publish"
+00aa: invoke-direct v0, v1, Ljava/lang/UnsupportedOperationException;-><init>(Ljava/lang/String;)V
+00b0: throw v0
