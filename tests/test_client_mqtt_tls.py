@@ -365,7 +365,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == 4
+    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 1)
     topic, payload, qos = mqtt_client.publishes[0]
     assert qos == 0
     request = json.loads(payload)
@@ -373,32 +373,14 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         assert topic == "le/123/prp/get"
         assert isinstance(request["id"], int)
         assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5"]
+        expected_probe = '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}'
+        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
     else:
         assert topic == "le/123/prp/get"
         assert isinstance(request["id"], int)
         assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-        length_topic, length_payload, length_qos = mqtt_client.publishes[1]
-        length_request = json.loads(length_payload)
-        assert length_topic == "le/123/prp/get"
-        assert length_qos == 0
-        assert isinstance(length_request["id"], int)
-        assert length_request["d"] == ["d53"]
         assert not getattr(coordinator, "_s1_read_timers", {})
-    expected_probe = (
-        '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}'
-        if series == "BC1"
-        else '{"d":["d1"]}'
-    )
-    if series == "BC1":
-        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
-    else:
-        assert mqtt_client.publishes[-2] == ("le/123/prp/dsr/app/get", expected_probe, 0)
-        power_topic, power_payload, power_qos = mqtt_client.publishes[-1]
-        power_request = json.loads(power_payload)
-        assert power_topic == "le/123/prp/get"
-        assert power_qos == 0
-        assert isinstance(power_request["id"], int)
-        assert power_request["d"] == ["d1"]
+        assert all(not topic.endswith("/dsr/app/get") for topic, _, _ in mqtt_client.publishes)
 
     coordinator._on_message(
         mqtt_client,
@@ -409,15 +391,16 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     coordinator._state_query_retries = 0
     coordinator._retry_missing_state(mqtt_client, 1)
     if series == "BC1":
-        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+        assert mqtt_client.publishes[-1] == (
+            "le/123/prp/dsr/app/get",
+            '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
+            0,
+        )
     else:
-        assert mqtt_client.publishes[-2] == ("le/123/prp/dsr/app/get", expected_probe, 0)
-        retry_power = json.loads(mqtt_client.publishes[-1][1])
+        retry_state = json.loads(mqtt_client.publishes[-1][1])
         assert mqtt_client.publishes[-1][0] == "le/123/prp/get"
-        assert retry_power["d"] == ["d1"]
-        retry_length = json.loads(mqtt_client.publishes[-3][1])
-        assert mqtt_client.publishes[-3][0] == "le/123/prp/get"
-        assert retry_length["d"] == ["d53"]
+        assert retry_state["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
+        assert all(not topic.endswith("/dsr/app/get") for topic, _, _ in mqtt_client.publishes)
 
     # A power reply on getr is what marked the strip online on v0.2.11-2.
     assert not coordinator.device_available("123")
@@ -607,13 +590,12 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
     co._expire_command(1)
     assert [topic for topic, _, _ in co.client.publishes] == [
         "le/123/prp/get",
-        "le/123/prp/get",
         "le/123/prp/dsr/app/get",
-        "le/123/prp/get",
     ]
-    assert json.loads(co.client.publishes[1][1])["d"] == ["d53"]
-    assert co.client.publishes[2][1:] == ('{"d":["d1"]}', 0)
-    assert json.loads(co.client.publishes[-1][1])["d"] == ["d1"]
+    assert json.loads(co.client.publishes[0][1])["d"] == [
+        "online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"
+    ]
+    assert co.client.publishes[1][1:] == ('{"d":["d1"]}', 0)
 
 
 @pytest.mark.parametrize("power", [None, 0, 1])
@@ -695,9 +677,7 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     )
     co._probe_unavailable_lights()
     assert co.client.publishes[0] == ("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)
-    assert co.client.publishes[1][0] == "le/102/prp/get"
-    assert json.loads(co.client.publishes[1][1])["d"] == ["d1"]
-    assert co.client.publishes[2][0] == "le/103/prp/get"
+    assert co.client.publishes[1][0] == "le/103/prp/get"
     co._on_message(
         co.client,
         None,
@@ -708,7 +688,7 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 4
+    assert len(co.client.publishes) == 3
     assert co.client.publishes[-1][0] == "le/103/prp/get"
 
 
@@ -777,7 +757,7 @@ def test_bc1_minimal_get_reply_restores_actual_power_without_search_reply(power)
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
 @pytest.mark.parametrize("power", [0, 1])
-def test_s1_separate_power_get_reply_marks_strip_available(series, power):
+def test_s1_apk_online_probe_reply_marks_strip_available(series, power):
     module = _load_client_module()
     co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
     co.devices = {"123": {"series": series, "type": 1}}
@@ -797,18 +777,12 @@ def test_s1_separate_power_get_reply_marks_strip_available(series, power):
     )
     assert not co.device_available("123")
     co._probe_online("123")
-    power_reads = [
-        json.loads(payload)
-        for topic, payload, _ in co.client.publishes
-        if topic == "le/123/prp/get"
-    ]
-    assert power_reads and power_reads[-1]["d"] == ["d1"]
-    assert isinstance(power_reads[-1]["id"], int)
+    assert co.client.publishes == [("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)]
     co._on_message(
         co.client,
         None,
         types.SimpleNamespace(
-            topic="le/123/prp/getr",
+            topic="le/123/prp/dsr/app/getr",
             payload=json.dumps({"d": {"d1": power}}).encode(),
         ),
     )
@@ -1040,11 +1014,8 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     callback(*args)
     sent = co.client.publishes
     assert json.loads(sent[0][1])["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-    assert sent[1][0] == "le/123/prp/get"
-    assert json.loads(sent[1][1])["d"] == ["d53"]
-    assert sent[-2] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
-    assert sent[-1][0] == "le/123/prp/get"
-    assert json.loads(sent[-1][1])["d"] == ["d1"]
+    assert sent[0][0] == "le/123/prp/get"
+    assert len(sent) == 1
     co._schedule_s1_start(co.client, "123")
     handle = scheduled[-1][3]
     co._set_transport_state(co.client, False)

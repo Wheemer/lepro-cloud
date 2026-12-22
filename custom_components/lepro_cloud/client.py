@@ -1855,10 +1855,7 @@ class LeproCoordinator:
                 self._set_transport_state, client, False
             )
             self._request_refresh()
-        elif is_light(self.devices[did]) and (
-            product_series(self.devices[did]) == "BC1"
-            or product_series(self.devices[did]).startswith("S1-")
-        ):
+        elif is_light(self.devices[did]) and product_series(self.devices[did]) == "BC1":
             self._probe_online(did)
 
     def _on_publish(
@@ -1995,10 +1992,7 @@ class LeproCoordinator:
         for did in missing:
             self._query_device(did)
             device = self.devices[did]
-            if is_light(device) and (
-                product_series(device) == "BC1"
-                or product_series(device).startswith("S1-")
-            ):
+            if is_light(device) and product_series(device) == "BC1":
                 self._probe_online(did)
         if attempt < 2:
             self._initial_state_timer = self.hass.loop.call_later(
@@ -2328,7 +2322,11 @@ class LeproCoordinator:
             extra += ("d50", "d52", "d53")
         elif "d50" in extra:
             extra += ("d52",)
-        return state_datapoints_for_series(series, extra)
+        datapoints = state_datapoints_for_series(series, extra)
+        # MqttConnectionPool.searchStatus leaves d53 out of the S1 request.
+        if series.startswith("S1-"):
+            return tuple(dp for dp in datapoints if dp != "d53")
+        return datapoints
 
     def _publish_state_query(
         self, client: mqtt.Client, did: str, *, capture_id: int | None = None
@@ -2341,10 +2339,6 @@ class LeproCoordinator:
             # The APK's ordinary bulb status request omits d6. Query scene
             # data separately so strict firmware can still return basic state.
             optional = {"d6"}
-            # The APK connection pool leaves length out of the S1 startup
-            # request. Ask for length separately so a strict strip can reply.
-            if product_series(self.devices[did]).startswith("S1-"):
-                optional.add("d53")
             standard = tuple(dp for dp in datapoints if dp not in optional)
             payload = make_get_payload(standard)
             if capture_id is not None:
@@ -2359,9 +2353,6 @@ class LeproCoordinator:
                             and "d1" not in self.states.get(did, {})
                         ):
                             continue
-                        # The reported S1 strips answered this separate length
-                        # read on prp/get. A d53-only reply still does not
-                        # mark the strip online.
                         self._publish_optional_state_query(client, did, datapoint)
         except Exception as err:  # noqa: BLE001 - never expose broker/library exception text
             log_failure(
@@ -2542,11 +2533,6 @@ class LeproCoordinator:
             return
         self._publish_online_probe(did, ["d1"])
         series = product_series(self.devices.get(did, {}))
-        # These S1 strips answered single-property GETs on prp/get.
-        # The working build became available only after a getr d1 reply.
-        # Search-topic d1 probes have not produced that reply.
-        if series.startswith("S1-") and self.client:
-            self._publish_optional_state_query(self.client, did, "d1")
         if series == "BC1":
             self._publish_power_query(did)
             self._publish_online_probe(
