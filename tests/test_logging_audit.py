@@ -126,7 +126,10 @@ def test_mqtt_reason_objects_log_numeric_code_not_string(caplog, callback):
     co._set_transport_state = Mock()
     co._request_refresh = Mock()
     co.hass = SimpleNamespace(
-        loop=SimpleNamespace(call_soon_threadsafe=lambda fn, *a: fn(*a))
+        loop=SimpleNamespace(
+            call_soon_threadsafe=lambda fn, *a: fn(*a),
+            call_later=lambda *a: SimpleNamespace(cancel=lambda: None),
+        )
     )
     with caplog.at_level(logging.DEBUG):
         if callback == "connect":

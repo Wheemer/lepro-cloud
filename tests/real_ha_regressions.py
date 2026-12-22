@@ -40,8 +40,23 @@ RUN_ID = str(time.time_ns())
 
 def _confirm_subscriptions(coordinator):
     """Deliver successful broker grants for existing connection fixtures."""
+    client = coordinator.client
+    for did, device in list(getattr(coordinator, "devices", {}).items()):
+        published = any(
+            (item[0] if isinstance(item, tuple) else item) == f"le/{did}/prp/get"
+            for item in getattr(client, "messages", getattr(client, "publishes", []))
+        )
+        if coordinator._uses_pool_connect(device) and not published:
+            coordinator._run_s1_start(client, did)
+    for did, device in list(getattr(coordinator, "devices", {}).items()):
+        subscribed = any(
+            (topic[0] if isinstance(topic, tuple) else topic).startswith(f"le/{did}/prp/")
+            for topic in getattr(client, "subscriptions", [])
+        )
+        if coordinator._uses_pool_connect(device) and not subscribed:
+            coordinator._subscribe_device(client, did)
     for mid in list(getattr(coordinator, "_subscription_devices", {})):
-        coordinator._on_subscribe(coordinator.client, None, mid, [0], None)
+        coordinator._on_subscribe(client, None, mid, [0], None)
 
 
 class Broker:
@@ -2024,9 +2039,10 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         self.assertFalse(self.co.connected)
 
-    async def test_bulb_startup_query_adds_state_for_builtin_presets(self):
+    async def test_bulb_startup_query_matches_apk_pool_and_home_reads(self):
         for series in ("B1", "SE1"):
             self.broker.messages.clear()
+            self.broker.subscriptions.clear()
             self.co.devices = {
                 "123": {"did": "123", "type": 1, "series": series, "scenes": []}
             }
@@ -2040,7 +2056,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 if topic.endswith("/get")
             ]
             self.assertEqual([query["d"] for query in queries], [
-                ["online", "d1", "d2", "d3", "d4", "d5"], ["d6"],
+                ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"],
             ])
 
     async def test_initial_query_failure_marks_transport_unready(self):
