@@ -2359,12 +2359,10 @@ class LeproCoordinator:
                             and "d1" not in self.states.get(did, {})
                         ):
                             continue
-                        if datapoint == "d53" and product_series(self.devices[did]).startswith("S1-"):
-                            # AIotUtils.getDeviceLength requests power and length
-                            # together. A d53-only reply does not mark the strip online.
-                            self._publish_online_probe(did, ["d1", "d53"])
-                        else:
-                            self._publish_optional_state_query(client, did, datapoint)
+                        # The reported S1 strips answered this separate length
+                        # read on prp/get. A d53-only reply still does not
+                        # mark the strip online.
+                        self._publish_optional_state_query(client, did, datapoint)
         except Exception as err:  # noqa: BLE001 - never expose broker/library exception text
             log_failure(
                 _LOGGER,
@@ -2544,10 +2542,11 @@ class LeproCoordinator:
             return
         self._publish_online_probe(did, ["d1"])
         series = product_series(self.devices.get(did, {}))
-        if series.startswith("S1-"):
-            # Keep asking for the APK length pair while the strip is unavailable.
-            # The matching reply includes d1, which is what marks the light online.
-            self._publish_online_probe(did, ["d1", "d53"])
+        # These S1 strips answered single-property GETs on prp/get.
+        # The working build became available only after a getr d1 reply.
+        # Search-topic d1 probes have not produced that reply.
+        if series.startswith("S1-") and self.client:
+            self._publish_optional_state_query(self.client, did, "d1")
         if series == "BC1":
             self._publish_power_query(did)
             self._publish_online_probe(
