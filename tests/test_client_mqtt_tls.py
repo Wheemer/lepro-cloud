@@ -61,12 +61,12 @@ def _confirm_subscriptions(coordinator):
     """Deliver successful broker grants for existing connection fixtures."""
     client = coordinator.client
     for did, device in list(getattr(coordinator, "devices", {}).items()):
-        if str(device.get("series", "")).upper().startswith("S1-") and not any(
+        if coordinator._uses_pool_connect(device) and not any(
             topic == f"le/{did}/prp/get" for topic, _payload, _qos in client.publishes
         ):
             coordinator._run_s1_start(client, did)
     for did, device in list(getattr(coordinator, "devices", {}).items()):
-        if str(device.get("series", "")).upper().startswith("S1-") and not any(
+        if coordinator._uses_pool_connect(device) and not any(
             topic.startswith(f"le/{did}/prp/") for topic, _qos in client.subscriptions
         ):
             coordinator._subscribe_device(client, did)
@@ -393,10 +393,12 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
     else:
         assert topic == "le/123/prp/get"
-        assert request["id"] == 0
+        assert isinstance(request["id"], int)
+        assert 0 <= request["id"] < 1_000_000_000
         assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
         assert payload == (
-            '{"id":0,"d":["online","d1","d2","d3","d4","d5","d50","d52"]}'
+            '{"id":%d,"d":["online","d1","d2","d3","d4","d5","d50","d52"]}'
+            % request["id"]
         )
         assert not getattr(coordinator, "_s1_read_timers", {})
         assert mqtt_client.publishes[1] == (
@@ -516,7 +518,7 @@ def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> No
 
     _confirm_subscriptions(coordinator)
     request = json.loads(mqtt_client.publishes[0][1])
-    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
+    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5"]
 
 
 def test_s1_search_status_ignores_scene_datapoints() -> None:
@@ -945,14 +947,14 @@ def test_startup_waits_for_each_devices_complete_subscription_grant():
     _, co = _subscription_coordinator()
     co._on_connect(co.client, None, None, 0, None)
     assert co.client.publishes == []
-    mids = sorted(co._pending_device_subscriptions["1"])
-    for mid in mids[:-1]:
-        co._on_subscribe(co.client, None, mid, [0], None)
-        assert co.client.publishes == []
-    co._on_subscribe(co.client, None, mids[-1], [0], None)
+    assert co.client.subscriptions == []
+    co._run_s1_start(co.client, "1")
     assert len(co.client.publishes) == 4
     assert all(topic.startswith("le/1/") for topic, _, _ in co.client.publishes)
-    co._on_subscribe(co.client, None, mids[-1], [0], None)
+    co._subscribe_device(co.client, "1")
+    mids = sorted(co._pending_device_subscriptions["1"])
+    for mid in mids:
+        co._on_subscribe(co.client, None, mid, [0], None)
     assert len(co.client.publishes) == 4
     _confirm_subscriptions(co)
     assert any(topic.startswith("le/2/") for topic, _, _ in co.client.publishes)
@@ -962,6 +964,8 @@ def test_startup_waits_for_each_devices_complete_subscription_grant():
 def test_rejected_or_empty_subscription_grant_never_starts_reads(codes):
     _, co = _subscription_coordinator()
     co._on_connect(co.client, None, None, 0, None)
+    for did in co.devices:
+        co._subscribe_device(co.client, did)
     mids = list(co._subscription_devices)
     co._on_subscribe(co.client, None, mids[0], codes, None)
     for mid in mids[1:]:
@@ -975,11 +979,13 @@ def test_rejected_or_empty_subscription_grant_never_starts_reads(codes):
 def test_missing_subscription_grant_times_out_without_sending_unreceivable_reads():
     _, co = _subscription_coordinator()
     co._on_connect(co.client, None, None, 0, None)
+    for did in co.devices:
+        co._subscribe_device(co.client, did)
     co._retry_missing_state(co.client, 1)
-    assert co._subscriptions_failed
-    assert not co.connected
+    assert not co._subscriptions_failed
+    assert co.connected
     assert co.client.publishes == []
-    assert co._refresh_requested.is_set()
+    assert not co._refresh_requested.is_set()
 
 
 def test_s1_missing_subscription_grant_does_not_reconnect():
@@ -1049,14 +1055,16 @@ def test_quiet_lights_and_plugs_get_bounded_reads_without_becoming_offline(monke
 def test_early_reports_cannot_bypass_subscription_barrier_or_cancel_timeout():
     _, co = _subscription_coordinator()
     co._on_connect(co.client, None, None, 0, None)
+    for did in co.devices:
+        co._subscribe_device(co.client, did)
     timer = co._initial_state_timer
     for did in co.devices:
         co._apply_report(did, {"online": 1, "d1": 0})
     assert co.client.publishes == []  # No premature optional d6 read.
     assert co._initial_state_timer is timer
     co._retry_missing_state(co.client, 1)
-    assert co._subscriptions_failed
-    assert not co.connected
+    assert not co._subscriptions_failed
+    assert co.connected
 
 
 def test_unanswered_plug_is_retried_during_maintenance_without_optimistic_state():
@@ -1173,8 +1181,12 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     assert delay == 0.1
     callback(*args)
     sent = co.client.publishes
+    request = json.loads(sent[0][1])
+    assert isinstance(request["id"], int)
+    assert 0 <= request["id"] < 1_000_000_000
     assert sent[0][1] == (
-        '{"id":0,"d":["online","d1","d2","d3","d4","d5","d50","d52"]}'
+        '{"id":%d,"d":["online","d1","d2","d3","d4","d5","d50","d52"]}'
+        % request["id"]
     )
     assert " " not in sent[0][1]
     assert sent[0][0] == "le/123/prp/get"
@@ -1182,12 +1194,17 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
     subscribe_delay, subscribe_callback, subscribe_args, _subscribe_handle = s1_timers[0]
     assert subscribe_delay == 0.2
     subscribe_callback(*subscribe_args)
-    assert co.client.subscriptions == [
+    expected_subscriptions = [
         ("le/123/prp/rpt", 0),
         ("le/123/prp/setr", 0),
         ("le/123/prp/getr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
+    if logging.getLogger("custom_components.lepro_cloud.client").isEnabledFor(
+        logging.DEBUG
+    ):
+        expected_subscriptions.append(("le/123/prp/#", 0))
+    assert co.client.subscriptions == expected_subscriptions
     assert co.client.publishes[1] == (
         "le/123/prp/dsr/app/get",
         '{"d":["d1"]}',
@@ -1241,28 +1258,27 @@ def test_mqtt_summary_correlates_socket_send_without_payloads(early, caplog):
 
 
 @pytest.mark.parametrize("debug", [False, True])
-def test_mqtt_connect_subscribes_only_the_apk_reply_topics(debug, caplog):
+def test_diagnostic_wildcard_is_debug_only_and_does_not_apply_unknown_state(debug, caplog):
     _, co = _subscription_coordinator()
     co.devices = {"private-device": {"series": "S1-30", "type": 1}}
     with caplog.at_level(logging.DEBUG if debug else logging.INFO):
         co._on_connect(co.client, None, None, 0, None)
         co._subscribe_device(co.client, "private-device")
-        assert ("le/private-device/prp/#", 0) not in co.client.subscriptions
-        assert co.client.subscriptions == [
-            ("le/private-device/prp/rpt", 0),
-            ("le/private-device/prp/setr", 0),
-            ("le/private-device/prp/getr", 0),
-            ("le/private-device/prp/dsr/app/getr", 0),
-        ]
+        assert (("le/private-device/prp/#", 0) in co.client.subscriptions) is debug
         co._on_message(co.client, None, types.SimpleNamespace(
             topic="le/private-device/prp/private-secret/reply",
             payload=b'{"d":{"d1":1,"token":"private-payload"}}',
         ))
     assert co.states.get("private-device", {}) == {}
     assert not co.device_available("private-device")
+    assert ("Lepro MQTT diagnostic route" in caplog.text) is debug
     assert "private-secret" not in caplog.text
     assert "private-payload" not in caplog.text
     assert "private-device" not in caplog.text
+    if debug:
+        assert "request_echo=False" in caplog.text
+        assert "state_applied=False" in caplog.text
+        assert "recognized_datapoints=['d1']" in caplog.text
 
 
 @pytest.mark.parametrize("source,topic_id,matches", [

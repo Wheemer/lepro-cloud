@@ -42,20 +42,18 @@ def _confirm_subscriptions(coordinator):
     """Deliver successful broker grants for existing connection fixtures."""
     client = coordinator.client
     for did, device in list(getattr(coordinator, "devices", {}).items()):
-        series = str(device.get("series") or "").upper()
         published = any(
             (item[0] if isinstance(item, tuple) else item) == f"le/{did}/prp/get"
             for item in getattr(client, "messages", getattr(client, "publishes", []))
         )
-        if series.startswith("S1-") and not published:
+        if coordinator._uses_pool_connect(device) and not published:
             coordinator._run_s1_start(client, did)
     for did, device in list(getattr(coordinator, "devices", {}).items()):
-        series = str(device.get("series") or "").upper()
         subscribed = any(
             (topic[0] if isinstance(topic, tuple) else topic).startswith(f"le/{did}/prp/")
             for topic in getattr(client, "subscriptions", [])
         )
-        if series.startswith("S1-") and not subscribed:
+        if coordinator._uses_pool_connect(device) and not subscribed:
             coordinator._subscribe_device(client, did)
     for mid in list(getattr(coordinator, "_subscription_devices", {})):
         coordinator._on_subscribe(client, None, mid, [0], None)

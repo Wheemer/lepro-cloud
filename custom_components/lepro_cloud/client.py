@@ -36,6 +36,7 @@ from .const import (
 )
 from .device import (
     device_name,
+    has_cloud_control,
     is_light,
     is_supported_device,
     preserve_device_name,
@@ -62,6 +63,7 @@ from .protocol import (
     make_get_payload,
     make_set_payload,
     parse_wire_integer,
+    pool_search_status_datapoints,
     state_datapoints_for_series,
     subscription_topics,
     topic_get,
@@ -75,6 +77,8 @@ _LOGGER = logging.getLogger(__name__)
 # subscribe() itself waits 200 ms before the four reply topics are granted.
 S1_SEARCH_STATUS_DELAY = 0.1
 S1_SUBSCRIBE_DELAY = 0.2
+POOL_SEARCH_STATUS_DELAY = S1_SEARCH_STATUS_DELAY
+POOL_SUBSCRIBE_DELAY = S1_SUBSCRIBE_DELAY
 
 
 def _mqtt_payload(payload: Mapping[str, Any]) -> str:
@@ -87,9 +91,9 @@ SCENE_PAGE_BUDGET = 120
 MQTT_KEEPALIVE = 20
 # MqttConnection sets ConTimeout to 10 seconds.
 MQTT_CONNECT_TIMEOUT = 10
-# Paho Android reconnect starts at 1 second and doubles up to 128 seconds.
+# MqttConnection sets the reconnect cap with y(WARN_INT). WARN_INT is 30000 ms.
 MQTT_RECONNECT_MIN_DELAY = 1
-MQTT_RECONNECT_MAX_DELAY = 128
+MQTT_RECONNECT_MAX_DELAY = 30
 # MqttConnectionPool.searchStatus list for S1 and S1-PRO.
 S1_SEARCH_STATUS_DATAPOINTS = (
     "online",
@@ -1775,16 +1779,16 @@ class LeproCoordinator:
             self._mqtt_read_mids = {}
             self._mqtt_early_sends = set()
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
-        # Paho invokes SUBACK callbacks after on_connect returns. Non-S1 reads
-        # stay behind each device's complete subscription set, including reconnects.
-        # APK getOnline and searchDevice publish as soon as MQTT is connected.
+        # APK completeConnection subscribes and searchStatus for control > 1.
+        # Home-list getOnline and light-screen searchDevice are separate reads.
         self._subscriptions_failed = False
         self._subscription_devices = {}
         self._pending_device_subscriptions = {}
         for did, device in self.devices.items():
-            if product_series(device).startswith("S1-"):
+            if self._uses_pool_connect(device):
                 # APK completeConnection calls subscribe(), which delays 200 ms,
-                # then waits 100 ms and publishes searchStatus.
+                # then waits 100 ms and publishes searchStatus. That path is
+                # used for every device with control > 1.
                 self.hass.loop.call_soon_threadsafe(
                     self._schedule_s1_connect, client, did
                 )
@@ -1806,10 +1810,19 @@ class LeproCoordinator:
         self._s1_start_timers = {}
         self._s1_subscribe_timers = {}
 
+    def _uses_pool_connect(self, device: Mapping[str, Any]) -> bool:
+        """APK completeConnection subscribes and reads only when control > 1."""
+        control = parse_wire_integer(device.get("control"))
+        if control is None:
+            return has_cloud_control(dict(device))
+        return control > 1
+
     def _schedule_s1_connect(self, client: mqtt.Client, did: str) -> None:
         """Match the APK pool: searchStatus at 100 ms, subscribe at 200 ms."""
         if self._stopping or client is not self.client:
             return
+        self._s1_subscribe_timers = getattr(self, "_s1_subscribe_timers", {})
+        self._s1_start_timers = getattr(self, "_s1_start_timers", {})
         previous_subscribe = self._s1_subscribe_timers.pop(did, None)
         previous_start = self._s1_start_timers.pop(did, None)
         if previous_subscribe is not None:
@@ -1817,15 +1830,15 @@ class LeproCoordinator:
         if previous_start is not None:
             previous_start.cancel()
         self._s1_subscribe_timers[did] = self.hass.loop.call_later(
-            S1_SUBSCRIBE_DELAY, self._subscribe_device, client, did
+            POOL_SUBSCRIBE_DELAY, self._subscribe_device, client, did
         )
         self._s1_start_timers[did] = self.hass.loop.call_later(
-            S1_SEARCH_STATUS_DELAY, self._run_s1_start, client, did
+            POOL_SEARCH_STATUS_DELAY, self._run_s1_start, client, did
         )
 
     def _subscribe_device(self, client: mqtt.Client, did: str) -> None:
         """Subscribe to the four APK reply topics for one device."""
-        self._s1_subscribe_timers.pop(did, None)
+        getattr(self, "_s1_subscribe_timers", {}).pop(did, None)
         if (
             self._stopping
             or client is not self.client
@@ -1842,10 +1855,23 @@ class LeproCoordinator:
             if result is not None and result[0] == mqtt.MQTT_ERR_SUCCESS:
                 self._subscription_devices[result[1]] = did
                 self._pending_device_subscriptions[did].add(result[1])
-        if product_series(self.devices[did]).startswith("S1-"):
+        # Keep the debug-only prp/# diagnostic subscription from main. The APK
+        # does not use it; it is HA instrumentation for unexpected reply routes.
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            self._check_subscription(
+                client.subscribe(f"le/{did}/prp/#", qos=0),
+                did=did, kind="diagnostic_wildcard",
+            )
+        device = self.devices[did]
+        series = product_series(device)
+        if series.startswith("S1-"):
             # HomeDeviceAdapter.getOnline and LightBaseActivity.searchDevice
             # publish when mqttConnection is set. They do not wait for SUBACK.
             self._start_s1_followup_reads(did)
+        elif is_light(device) and series != "BC1":
+            # HomeDeviceAdapter.getOnline runs for each bound light row.
+            # BC1 already sends that d1 probe from the startup power read.
+            self._publish_online_probe(did, ["d1"])
 
     def _check_subscription(
         self, result: Any, *, did: str | None = None, kind: str = "account"
@@ -1907,12 +1933,17 @@ class LeproCoordinator:
                 pending.discard(mid)
                 if not pending:
                     self._pending_device_subscriptions.pop(did, None)
-                    if not product_series(self.devices[did]).startswith("S1-"):
+                    if not self._uses_pool_connect(self.devices[did]):
                         self._start_device_reads(client, did)
 
     def _run_s1_start(self, client: mqtt.Client, did: str) -> None:
-        self._s1_start_timers.pop(did, None)
-        if self._stopping or client is not self.client or did not in self.devices:
+        getattr(self, "_s1_start_timers", {}).pop(did, None)
+        if (
+            self._stopping
+            or client is not self.client
+            or did not in self.devices
+            or not self._uses_pool_connect(self.devices[did])
+        ):
             return
         self._start_device_reads(client, did, allow_before_subscribe=True)
 
@@ -1923,7 +1954,10 @@ class LeproCoordinator:
         if self._stopping or client is not self.client or did not in self.devices:
             return
         if not self._publish_state_query(
-            client, did, allow_before_subscribe=allow_before_subscribe
+            client,
+            did,
+            allow_before_subscribe=allow_before_subscribe,
+            pool_search_status=True,
         ):
             self.hass.loop.call_soon_threadsafe(
                 self._set_transport_state, client, False
@@ -2061,10 +2095,10 @@ class LeproCoordinator:
             return
         self._initial_state_timer = None
         pending = getattr(self, "_pending_device_subscriptions", {})
-        # APK S1 reads do not wait for SUBACK, and the pool has no 20-second
-        # grant timeout. A missing S1 grant must not tear down the session.
+        # APK pool reads do not wait for SUBACK, and the pool has no 20-second
+        # grant timeout. A missing pool grant must not tear down the session.
         if any(
-            not product_series(self.devices.get(did, {})).startswith("S1-")
+            not self._uses_pool_connect(self.devices.get(did, {}))
             for did in pending
         ):
             self._subscriptions_failed = True
@@ -2436,6 +2470,7 @@ class LeproCoordinator:
         *,
         capture_id: int | None = None,
         allow_before_subscribe: bool = False,
+        pool_search_status: bool = False,
     ) -> bool:
         """Expose queue failure without logging topics or an external traceback."""
         if (
@@ -2444,17 +2479,22 @@ class LeproCoordinator:
         ):
             return True
         try:
-            datapoints = self._state_query_datapoints(self.devices[did])
-            # The APK's ordinary bulb status request omits d6. Query scene
-            # data separately so strict firmware can still return basic state.
-            optional = {"d6"}
-            standard = tuple(dp for dp in datapoints if dp not in optional)
+            if pool_search_status:
+                # APK searchStatus publishes the series list only.
+                datapoints = pool_search_status_datapoints(
+                    product_series(self.devices[did])
+                )
+                optional = set()
+                standard = datapoints
+            else:
+                datapoints = self._state_query_datapoints(self.devices[did])
+                # The APK's ordinary bulb status request omits d6. Query scene
+                # data separately so strict firmware can still return basic state.
+                optional = {"d6"}
+                standard = tuple(dp for dp in datapoints if dp not in optional)
             payload = make_get_payload(standard)
             if capture_id is not None:
                 payload["id"] = capture_id
-            elif product_series(self.devices[did]).startswith("S1-"):
-                # MqttConnectionPool.searchStatus publishes msgId 0.
-                payload["id"] = 0
             result = self._publish_device(
                 client, did, topic_get(did), _mqtt_payload(payload), qos=0
             )

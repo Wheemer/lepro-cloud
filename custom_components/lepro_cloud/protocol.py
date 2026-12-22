@@ -106,6 +106,9 @@ STV_STATE_DATAPOINTS = RGBIC_STATE_DATAPOINTS + ("d157", "d172")
 # P1 has two APK query paths: the plug UI requests d1/d100/d101/d102,
 # while the MQTT connection pool also requests d4/d5. Query their union.
 PLUG_STATE_DATAPOINTS = (DP_ONLINE, DP_ON, "d100", "d101", "d102", "d4", "d5")
+# MqttConnectionPool.publish rebuilds searchStatus from the series name.
+POOL_BULB_SERIES = frozenset({"B1", "B2", "B3", "BC1", "BG1", "BR1", "BP1"})
+POOL_PLUG_SEARCH_STATUS = (DP_ONLINE, "d100", "d101", "d102", "d4", "d5")
 
 
 def topic_online_probe(device_id: str) -> str:
@@ -177,6 +180,20 @@ def state_datapoints_for_series(
     else:
         datapoints = BULB_STATE_DATAPOINTS
     return tuple(dict.fromkeys((*datapoints, *extra_datapoints)))
+
+
+def pool_search_status_datapoints(series: Any) -> tuple[str, ...]:
+    """Return the APK connection-pool searchStatus list for a product series."""
+    name = str(series or "").upper()
+    if name in POOL_BULB_SERIES:
+        return BULB_STATE_DATAPOINTS
+    if name in RGBIC_SERIES:
+        return RGBIC_STATE_DATAPOINTS
+    if name in RGBIC_LENGTH_SERIES:
+        return RGBIC_LENGTH_STATE_DATAPOINTS
+    if name == "P1":
+        return POOL_PLUG_SEARCH_STATUS
+    return BULB_STATE_DATAPOINTS
 
 
 def is_complete_standard_state(state: Mapping[str, Any]) -> bool:

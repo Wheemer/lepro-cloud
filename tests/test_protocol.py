@@ -35,6 +35,7 @@ rgb_to_hs = protocol.rgb_to_hs
 hs_to_lepro_hsv = protocol.hs_to_lepro_hsv
 state_is_on = protocol.state_is_on
 state_datapoints_for_series = protocol.state_datapoints_for_series
+pool_search_status_datapoints = protocol.pool_search_status_datapoints
 subscription_topics = protocol.subscription_topics
 topic_get = protocol.topic_get
 topic_set = protocol.topic_set
@@ -60,6 +61,64 @@ def test_wire_payloads_use_the_app_numeric_message_id() -> None:
     ):
         assert isinstance(payload["id"], int)
         assert 0 <= payload["id"] < 1_000_000_000
+
+
+def test_pool_search_status_matches_apk_series_lists() -> None:
+    assert pool_search_status_datapoints("BC1") == (
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+    )
+    assert pool_search_status_datapoints("S1-30") == (
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+    )
+    assert pool_search_status_datapoints("STV1") == (
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+    )
+    assert pool_search_status_datapoints("E1-60") == (
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+        "d53",
+    )
+    assert pool_search_status_datapoints("P1") == (
+        "online",
+        "d100",
+        "d101",
+        "d102",
+        "d4",
+        "d5",
+    )
+    assert pool_search_status_datapoints("TB1") == (
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+    )
 
 
 def test_state_queries_match_the_apk_product_families() -> None:

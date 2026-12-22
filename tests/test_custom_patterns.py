@@ -1234,10 +1234,10 @@ def test_s1_startup_and_capture_are_separate_and_capture_stops_on_disconnect(ser
     old = co.client = types.SimpleNamespace(publish=lambda *a, **kw: sent.append(a))
     co._publish_state_query(old, "123")
     assert [topic for topic, _ in sent] == ["le/123/prp/get"]
-    assert json.loads(sent[0][1]) == {
-        "id": 0,
-        "d": ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"],
-    }
+    request = json.loads(sent[0][1])
+    assert isinstance(request["id"], int)
+    assert 0 <= request["id"] < 1_000_000_000
+    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
     assert " " not in sent[0][1]
     assert not handles and not co._s1_read_timers
     assert co.request_capture_state("123") is not None
