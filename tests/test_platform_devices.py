@@ -1103,4 +1103,13 @@ def test_malformed_scene_datapoint_cannot_hide_valid_s1_favorites_or_break_get()
     assert entity.effect_list == ["Valid"]
     co = client.LeproCoordinator.__new__(client.LeproCoordinator)
     co.effect_types = {}
-    assert "d50" in co._state_query_datapoints(device)
+    assert co._state_query_datapoints(device) == (
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+    )
