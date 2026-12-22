@@ -88,9 +88,9 @@ SCENE_PAGE_BUDGET = 120
 MQTT_KEEPALIVE = 20
 # MqttConnection sets ConTimeout to 10 seconds.
 MQTT_CONNECT_TIMEOUT = 10
-# Paho Android reconnect starts at 1 second and doubles up to 128 seconds.
+# MqttConnection overrides the Paho default with WARN_INT (30000 ms).
 MQTT_RECONNECT_MIN_DELAY = 1
-MQTT_RECONNECT_MAX_DELAY = 128
+MQTT_RECONNECT_MAX_DELAY = 30
 
 
 class LeproError(Exception):

@@ -65,7 +65,7 @@ that his cloud favourites will appear.
 | Operation | APK evidence | Integration disposition |
 | --- | --- | --- |
 | Client identity and grouping | `MqttConnectionPool.y`, `completeConnection` | At most ten supported devices per client; first login-secret ID, then suffixed IDs; account subscription on client zero |
-| Connection options | `MqttConnection.java:57-73`, `SSLUtils`, Paho options | MQTT 3.1.1, clean session, keepalive 20 s, connect timeout 10 s, TLS 1.2, reconnect 1..128 s |
+| Connection options | `MqttConnection.java:57-73`, `SSLUtils`, Paho options | MQTT 3.1.1, clean session, keepalive 20 s, connect timeout 10 s, TLS 1.2, reconnect 1..30 s (explicit WARN_INT override) |
 | Account events | `subscribeToken`, `MqttConnection.b` | Secret-scoped account topic; logout triggers reauth, disDevice triggers rediscovery |
 | Reply topics | `MqttConnection.java:103-115` | rpt, setr, getr, dsr/app/getr, QoS zero, in one ordered subscription batch; count each grant in its SUBACK |
 | Connection-pool timing | `MqttConnectionPool$completeConnection$1`, `MqttConnectionPool$subscribe$1` | Schedule normal status at 100 ms and subscription coroutine at 200 ms; do not reinterpret this as 100 ms after SUBACK |
@@ -151,7 +151,7 @@ remain insufficient evidence of power state.
 
 ## Validation record
 
-- Python unit suite: **846 passed**; designer JavaScript tests: **2 passed**.
+- Python unit suite: **847 passed**; designer JavaScript tests: **2 passed**.
 - Ruff, compileall and the validation ZIP build/verification pass.
 - Read-only source checker: 14 REST declarations, 54 pool branches/default,
   random-ID mask, timing, subscription order, header fields, product IDs and
