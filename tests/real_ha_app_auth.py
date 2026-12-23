@@ -108,9 +108,11 @@ class AppAuthTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertNotIn("data", request[2])
         self.assertEqual(profile_request[2]["headers"]["Authorization"], "Bearer new-bearer")
-        self.assertNotIn("token", profile_request[2]["headers"])
+        self.assertEqual(profile_request[2]["headers"]["token"], "new-bearer")
+        self.assertEqual(profile_request[2]["headers"]["App-Version"], "1.0.9.269")
+        self.assertEqual(profile_request[2]["headers"]["User-Agent"], "LE/1.0.9.269 (Home Assistant)")
         self.assertEqual(successor_request[2]["headers"]["Authorization"], "Bearer new-bearer")
-        self.assertNotIn("token", successor_request[2]["headers"])
+        self.assertEqual(successor_request[2]["headers"]["token"], "new-bearer")
         self.assertFalse(any("password" in str(r[2]) for r in session.requests))
 
     async def test_unknown_region_stops_before_credentials_are_sent(self):

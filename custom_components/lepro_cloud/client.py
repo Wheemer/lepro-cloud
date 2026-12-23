@@ -243,28 +243,36 @@ class LeproApi:
             "bootstrap" if self._host == REGION_DISCOVERY_HOST else "unknown",
         )
 
-    def _headers(self) -> dict[str, str]:
-        """Apply the APK's shared HttpHeaderInterceptor to every REST operation.
-
-        The fixed Android device profile is an HA client profile, not the
-        user's phone identity. Language and timezone are explicit HA defaults.
-        """
-        model = "google/panther/Pixel 7/14"
+    def _headers(self, *, scene_list: bool = False) -> dict[str, str]:
+        # Preserve the known-working connection setup profile. Catalogue reads
+        # retain their separately traced Android profile.
+        version = APP_VERSION if scene_list else "1.0.9.269"
         headers = {
             "App-Name": APP_NAME,
-            "App-Version": APP_VERSION,
+            "App-Version": version,
             "Platform": "2",
             "Language": DEFAULT_LANGUAGE,
             "Slanguage": DEFAULT_LANGUAGE,
             "Timestamp": str(_now_seconds()),
-            "Device-Model": model,
-            "Device-System": "14",
-            "GMT": "+0",
-            "Screen-Size": "1080*2400",
-            "User-Agent": f"LE/{APP_VERSION} (Android; {model}; OkHttp/4.2.1)",
+            "User-Agent": "LE/1.0.9.269 (Home Assistant)",
         }
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
+            if not scene_list:
+                headers["token"] = self.token
+        if scene_list:
+            # Use a fixed Android profile for catalogue reads. None of these
+            # values identify the phone that owns the Lepro account.
+            model = "google/panther/Pixel 7/14"
+            headers.update(
+                {
+                    "Device-Model": model,
+                    "Device-System": "14",
+                    "GMT": "+0",
+                    "Screen-Size": "1080*2400",
+                    "User-Agent": f"LE/{version} (Android; {model}; OkHttp/4.2.1)",
+                }
+            )
         return headers
 
     async def _request(
@@ -310,7 +318,10 @@ class LeproApi:
                     method,
                     url,
                     **({"json": data} if json_body else {"data": data}),
-                    headers=self._headers(),
+                    headers=self._headers(
+                        scene_list=method == "GET"
+                        and path.startswith(("/v3/scene/list/", "/v2/scene/list/"))
+                    ),
                     allow_redirects=False,
                 )
                 status = response.status
@@ -737,19 +748,6 @@ class LeproApi:
                             "Lepro certificate destination is not permitted",
                             reason="invalid_certificate_url",
                         )
-                    if hop == 0:
-                        # The APK's API interceptor routes the initial profile
-                        # certificate URL through the active regional API host.
-                        # Validate the supplied URL first; redirects retain their
-                        # own destination and are checked on the next iteration.
-                        if not _trusted_lepro_host(self._host):
-                            raise LeproApiError(
-                                "Lepro regional certificate host is not permitted",
-                                reason="invalid_certificate_url",
-                            )
-                        url = urlunsplit(("https", self._host, parsed.path,
-                                          parsed.query, ""))
-                        parsed = urlsplit(url)
                     trusted = (
                         parsed.scheme == "https"
                         and parsed.hostname == self._host
@@ -1738,6 +1736,9 @@ class LeproCoordinator:
 
     def _on_connect_fail(self, _client: mqtt.Client, _userdata: Any) -> None:
         """Expose an unavailable transport while Paho keeps retrying."""
+        if self._stopping or _client is not getattr(self, "client", None):
+            return
+        self._mqtt_session_live = False
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, _client, False)
         self._request_refresh()
         _LOGGER.debug("Lepro MQTT connection attempt failed; Paho will reconnect")
@@ -1774,6 +1775,7 @@ class LeproCoordinator:
             self._mqtt_route_salt = secrets.token_bytes(32)
             self._mqtt_read_mids = {}
             self._mqtt_early_sends = set()
+        self._mqtt_session_live = True
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
         # S1 preserves the complete working v0.2.11-2 communication path.
         # BC1 retains its separately device-tested compatibility path.
@@ -1958,7 +1960,12 @@ class LeproCoordinator:
                 pending.discard(mid)
                 if not pending:
                     self._pending_device_subscriptions.pop(did, None)
-                    if product_series(self.devices[did]) == "BC1" or product_series(self.devices[did]).startswith("S1-"):
+                    if product_series(self.devices[did]).startswith("S1-"):
+                        # v0.2.11-2 sends S1 reads from Paho's final SUBACK
+                        # callback, not a later HA-loop turn. The transport
+                        # state callback remains queued before report updates.
+                        self._start_device_reads(client, did)
+                    elif product_series(self.devices[did]) == "BC1":
                         # on_connect queues transport=True on the HA loop.
                         # Keep compatibility probes behind that state change,
                         # even when SUBACK arrives before the HA loop runs.
@@ -2005,7 +2012,9 @@ class LeproCoordinator:
         self, client: mqtt.Client, did: str, *, allow_before_subscribe: bool = False
     ) -> bool:
         """Send the connection-pool state read at its scheduled point."""
-        if (self._stopping or client is not self.client or not self.connected or did not in self.devices
+        if (self._stopping or client is not self.client or did not in self.devices
+            or (not self.connected and not product_series(self.devices[did]).startswith("S1-"))
+            or not getattr(self, "_mqtt_session_live", True)
             or getattr(self, "_subscriptions_failed", False)):
             return False
         if not self._publish_state_query(
@@ -2292,6 +2301,7 @@ class LeproCoordinator:
     ) -> None:
         if getattr(self, "client", None) is not None and _client is not self.client:
             return
+        self._mqtt_session_live = False
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, _client, False)
         if not self._stopping and _reason_failed(reason_code):
             _LOGGER.debug(

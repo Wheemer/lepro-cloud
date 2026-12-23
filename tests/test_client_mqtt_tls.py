@@ -1126,7 +1126,7 @@ def test_s1_immediate_subscription_and_disconnect_guards(series):
     assert all(isinstance(packet, str) for packet in co.client.subscription_batches)
     assert co.client.publishes == []
     assert not co._pool_start_timers and not co._pool_subscribe_timers
-    co._set_transport_state(co.client, False)
+    co._on_disconnect(co.client, None, None, 0, None)
     _confirm_subscriptions(co)
     assert co.client.publishes == []
 
@@ -1282,3 +1282,91 @@ def test_s1_waits_for_all_four_individual_grants(series):
         ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"], ["d53"], ["d1"],
     ]
     assert co._mqtt_summaries["123"]["subscriptions_acked"] == 4
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_final_grant_reads_on_paho_thread_before_ha_loop_turn(series):
+    module = _load_client_module()
+    queued = []
+    loop = types.SimpleNamespace(
+        call_soon_threadsafe=lambda fn, *args: queued.append((fn, args)),
+        call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+    )
+    co = module.LeproCoordinator(types.SimpleNamespace(loop=loop), None, api=types.SimpleNamespace())
+    co.devices = {"123": {"series": series, "type": 1}}
+    co.client = RecordingMqttClient()
+    co._on_connect(co.client, None, None, 0, None)
+    assert not co.connected
+    for mid in list(co._subscription_devices):
+        co._on_subscribe(co.client, None, mid, [0], None)
+    # HA has not processed a single callback: old -2 still sent all three reads.
+    assert len(co.client.publishes) == 3
+    assert [json.loads(body)["d"] for _, body, _ in co.client.publishes] == [
+        ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"], ["d53"], ["d1"],
+    ]
+    assert all(fn.__name__ != "_start_device_reads" for fn, _ in queued)
+    co._on_message(co.client, None, types.SimpleNamespace(
+        topic="le/123/prp/getr", payload=b'{"d":{"d1":0}}',
+    ))
+    while queued:
+        fn, args = queued.pop(0)
+        fn(*args)
+    assert co.connected and co.device_available("123")
+    assert co.states["123"]["d1"] == 0
+    co._cancel_initial_state_retry()
+
+
+def test_s1_late_grants_after_disconnect_do_not_publish_before_ha_catches_up():
+    module = _load_client_module()
+    queued = []
+    co = module.LeproCoordinator(types.SimpleNamespace(loop=types.SimpleNamespace(
+        call_soon_threadsafe=lambda fn, *args: queued.append((fn, args)),
+    )), None, api=types.SimpleNamespace())
+    co.devices = {"123": {"series": "S1-30", "type": 1}}
+    co.client = RecordingMqttClient()
+    co._on_connect(co.client, None, None, 0, None)
+    co._on_disconnect(co.client, None, None, 0, None)
+    for mid in list(co._subscription_devices):
+        co._on_subscribe(co.client, None, mid, [0], None)
+    assert co.client.publishes == []
+
+
+def test_s1_reconnect_before_ha_processes_old_disconnect_keeps_new_session_live():
+    module = _load_client_module()
+    queued = []
+    co = module.LeproCoordinator(types.SimpleNamespace(loop=types.SimpleNamespace(
+        call_soon_threadsafe=lambda fn, *args: queued.append((fn, args)),
+        call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+    )), None, api=types.SimpleNamespace())
+    co.devices = {"123": {"series": "S1-30", "type": 1}}
+    co.client = RecordingMqttClient()
+    co._on_connect(co.client, None, None, 0, None)
+    co._on_disconnect(co.client, None, None, 0, None)
+    co._on_connect(co.client, None, None, 0, None)
+    while queued:
+        fn, args = queued.pop(0)
+        fn(*args)
+    assert co.connected and co._mqtt_session_live
+    for mid in list(co._subscription_devices):
+        co._on_subscribe(co.client, None, mid, [0], None)
+    assert len(co.client.publishes) == 3
+    co._cancel_initial_state_retry()
+
+
+def test_obsolete_client_connect_failure_cannot_clear_live_s1_session():
+    module = _load_client_module()
+    queued = []
+    co = module.LeproCoordinator(types.SimpleNamespace(loop=types.SimpleNamespace(
+        call_soon_threadsafe=lambda fn, *args: queued.append((fn, args)),
+    )), None, api=types.SimpleNamespace())
+    co.devices = {"123": {"series": "S1-30", "type": 1}}
+    obsolete = RecordingMqttClient()
+    co.client = RecordingMqttClient()
+    co._on_connect(co.client, None, None, 0, None)
+    before = len(queued)
+    co._on_connect_fail(obsolete, None)
+    assert co._mqtt_session_live
+    assert len(queued) == before
+    for mid in list(co._subscription_devices):
+        co._on_subscribe(co.client, None, mid, [0], None)
+    assert len(co.client.publishes) == 3
