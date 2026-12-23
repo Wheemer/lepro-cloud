@@ -123,19 +123,43 @@ def test_s1_runtime_metadata_matches_executed_working_release(series, profile):
     assert json.loads(json.dumps(actual)) == expected[series + "/" + profile]
 
 
+def _canonical_ast_digest(value):
+    """Ignore version-dependent empty AST fields, preserving semantic content."""
+    import ast
+    import hashlib
+
+    def normalize(item):
+        if isinstance(item, ast.AST):
+            return {
+                "node": type(item).__name__,
+                "fields": {
+                    key: normalize(field) for key, field in ast.iter_fields(item)
+                    if field is not None and field != []
+                },
+            }
+        if isinstance(item, list):
+            return [normalize(field) for field in item]
+        if item is Ellipsis:
+            return {"literal": "Ellipsis"}
+        return item
+
+    encoded = json.dumps(normalize(value), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
 def test_s1_query_functions_are_original_working_source():
     import ast
     root = Path(__file__).resolve().parents[1]
     source = (root / "custom_components/lepro_cloud/legacy_s1_queries.py").read_text()
     expected = json.loads((root / "tests/fixtures/s1-working-query-asts.json").read_text())
+    assert expected["_format"] == "canonical-ast-sha256-v1"
     for node in ast.parse(source).body:
         if isinstance(node, ast.FunctionDef):
-            actual = ast.dump(ast.Module(body=[node], type_ignores=[]), include_attributes=False)
-            assert actual == expected[node.name]
-    protocol = ast.parse(source)
+            actual = _canonical_ast_digest(ast.Module(body=[node], type_ignores=[]))
+            assert actual == expected[node.name], node.name
     actual_constants = {
-        target.id: ast.dump(node.value, include_attributes=False)
-        for node in protocol.body if isinstance(node, ast.Assign)
+        target.id: _canonical_ast_digest(node.value)
+        for node in ast.parse(source).body if isinstance(node, ast.Assign)
         for target in node.targets if isinstance(target, ast.Name)
         and target.id in expected["_constants"]
     }
