@@ -868,6 +868,7 @@ class LeproCoordinator:
         self._last_health_query_at: dict[str, float] = {}
         self._subscription_devices: dict[int, str] = {}
         self._pending_device_subscriptions: dict[str, set[int]] = {}
+        self._diagnostic_subscription_mids: set[int] = set()
         self._pending_commands: dict[int, tuple[str, float]] = {}
         self._command_lock = threading.Lock()
         self._command_timers: set[asyncio.TimerHandle] = set()
@@ -1763,6 +1764,7 @@ class LeproCoordinator:
             self._subscriptions_failed = False
             self._subscription_devices = {}
             self._pending_device_subscriptions = {}
+            self._diagnostic_subscription_mids = set()
             for did, device in self.devices.items():
                 if product_series(device) != "BC1":
                     # APK completeConnection calls subscribe(), which delays 200 ms,
@@ -1851,6 +1853,12 @@ class LeproCoordinator:
             mid,
             safe_code(result[0]) if result is not None else None,
         )
+        if kind == "diagnostic_wildcard":
+            if result is not None and result[0] == mqtt.MQTT_ERR_SUCCESS:
+                self.__dict__.setdefault("_diagnostic_subscription_mids", set()).add(mid)
+            else:
+                _LOGGER.debug("Lepro optional MQTT diagnostic subscription unavailable")
+            return
         if result is None or result[0] != mqtt.MQTT_ERR_SUCCESS:
             self._subscriptions_failed = True
             _LOGGER.warning(
@@ -1887,6 +1895,14 @@ class LeproCoordinator:
             mid if type(mid) is int else None,
             [safe_code(code) for code in reason_codes],
         )
+        diagnostics = self.__dict__.setdefault("_diagnostic_subscription_mids", set())
+        if mid in diagnostics:
+            diagnostics.remove(mid)
+            _LOGGER.debug(
+                "Lepro optional MQTT diagnostic subscription result: accepted=%s",
+                bool(reason_codes) and not any(_reason_failed(code) for code in reason_codes),
+            )
+            return
         did = getattr(self, "_subscription_devices", {}).pop(mid, None)
         if (not reason_codes
             or (did is not None and len(reason_codes) != len(subscription_topics(did)))
@@ -1916,22 +1932,21 @@ class LeproCoordinator:
                         self.hass.loop.call_soon_threadsafe(
                             self._start_device_reads, client, did
                         )
-                    elif product_series(self.devices[did]).startswith("S1-"):
+                    else:
                         # HA's clean session has no prior reply subscription.
-                        # Restore the working post-grant read from v0.2.11-2:
-                        # a fast non-retained response to the earlier APK pool
-                        # request may have arrived before subscriptions existed.
+                        # Every family can lose a fast non-retained response
+                        # to the pool read before its reply routes exist.
                         self.hass.loop.call_soon_threadsafe(
-                            self._read_s1_after_subscription, client, did
+                            self._read_after_subscription, client, did
                         )
 
-    def _read_s1_after_subscription(self, client: mqtt.Client, did: str) -> None:
-        """Recover a missing first S1 report after its reply routes are granted."""
+    def _read_after_subscription(self, client: mqtt.Client, did: str) -> None:
+        """Recover a missing first report after its reply routes are granted."""
         if (self._stopping or client is not self.client or not self.connected
             or did not in self.devices or self.device_available(did)):
             return
         _LOGGER.debug(
-            "Lepro S1 post-subscription state read: device=%s",
+            "Lepro post-subscription state read: device=%s",
             device_index(self.devices, did),
         )
         self._start_device_reads(client, did)

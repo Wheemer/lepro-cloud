@@ -342,7 +342,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.co.device_available("123"))
             self.assertEqual(
                 [payload["d"] for _, payload in self.broker.messages],
-                [["online", "d1", "d2", "d3", "d4", "d5"], ["d1"]],
+                [["online", "d1", "d2", "d3", "d4", "d5"], ["d1"],
+                 ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"]],
             )
             self.assertEqual(self.co._state_query_retries, 0)
             self.assertIsNone(self.co._initial_state_timer)
@@ -2028,6 +2029,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 if topic.endswith("/get")
             ]
             self.assertEqual([query["d"] for query in queries], [
+                ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"],
                 ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"],
             ])
 

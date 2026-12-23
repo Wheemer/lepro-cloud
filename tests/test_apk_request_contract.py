@@ -281,9 +281,9 @@ def test_apk_explicit_reconnect_cap_overrides_library_default():
     assert client.MQTT_RECONNECT_MAX_DELAY == 30
 
 
-@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("series", ["S1-5", "S1-30", "E1-60", "EE1-60", "TB1", "STV1", "P1"])
 @pytest.mark.parametrize("power", [0, 1])
-def test_s1_fast_nonretained_reply_is_recovered_after_subscription_grant(series, power):
+def test_fast_nonretained_reply_is_recovered_after_subscription_grant(series, power):
     import types
 
     async def run():
@@ -292,7 +292,7 @@ def test_s1_fast_nonretained_reply_is_recovered_after_subscription_grant(series,
             types.SimpleNamespace(loop=asyncio.get_running_loop()), None,
             api=types.SimpleNamespace(),
         )
-        co.devices = {"123": {"did": "123", "type": 1, "series": series, "control": 3}}
+        co.devices = {"123": {"did": "123", "type": 2 if series == "P1" else 1, "series": series, "control": 3}}
         received = []
 
         class FastDevice(RecordingMqttClient):
@@ -301,7 +301,8 @@ def test_s1_fast_nonretained_reply_is_recovered_after_subscription_grant(series,
             def publish(self, topic, payload, qos=0):
                 super().publish(topic, payload, qos)
                 # A non-retained reply before the subscription exists is lost.
-                if self.granted and topic == "le/123/prp/get":
+                if (self.granted and "d1" in json.loads(payload)["d"]
+                    and topic in {"le/123/prp/get", "le/123/prp/dsr/app/get"}):
                     received.append(json.loads(payload))
                     co._on_message(self, None, types.SimpleNamespace(
                         topic="le/123/prp/getr",
@@ -312,7 +313,7 @@ def test_s1_fast_nonretained_reply_is_recovered_after_subscription_grant(series,
         co.connected = True
         co._run_pool_start(co.client, "123")
         co._subscribe_device(co.client, "123")
-        assert len(co.client.publishes) == 3
+        assert len(co.client.publishes) == (2 if series == "P1" else 4 if series == "STV1" else 3)
         assert not co.device_available("123")
         co.client.granted = True
         mid = next(iter(co._subscription_devices))
@@ -359,3 +360,36 @@ def test_s1_post_subscription_read_respects_lifecycle_and_freshness(transition):
         co._cancel_pool_connect_timers()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", ["queue", "grant", "empty_grant"])
+def test_optional_diagnostic_subscription_cannot_break_required_startup(failure, caplog):
+    import logging
+    import types
+
+    client = _load_client_module()
+    caplog.set_level(logging.DEBUG, logger=client._LOGGER.name)
+    loop = types.SimpleNamespace(
+        call_soon_threadsafe=lambda fn, *args: fn(*args),
+        call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+    )
+    co = client.LeproCoordinator(types.SimpleNamespace(loop=loop), None, api=types.SimpleNamespace())
+    co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1}}
+
+    class Broker(RecordingMqttClient):
+        def subscribe(self, topic, qos=0):
+            result = super().subscribe(topic, qos)
+            return None if failure == "queue" and isinstance(topic, str) and topic.endswith("/#") else result
+
+    co.client = Broker()
+    co.connected = True
+    co._subscribe_device(co.client, "123")
+    required_mid = next(iter(co._subscription_devices))
+    co._on_subscribe(co.client, None, required_mid, [0] * 4, None)
+    if failure != "queue":
+        optional_mid = len(co.client.subscriptions)
+        co._on_subscribe(co.client, None, optional_mid, [128] if failure == "grant" else [], None)
+    assert co.connected
+    assert not getattr(co, "_subscriptions_failed", False)
+    assert not co._pending_device_subscriptions
+    assert co._mqtt_summaries["123"]["subscriptions_acked"] == 4

@@ -40,22 +40,26 @@ subscriptions. We do not have a live app packet trace for the affected strips.
 
 ## Correction
 
-For S1 only, after the four reply topics have been successfully granted, queue
-one normal state read and the existing app-style power probe if no fresh
+After the four reply topics have been successfully granted,
+queue one normal state read and the existing app-style power probe if no fresh
 available state has arrived. Keep the original pool and screen requests intact.
 This restores the working v0.2.11-2 post-grant communication opportunity, rather
-than guessing availability from a queued publish. Other families are unchanged.
+than guessing availability from a queued publish. The follow-up audit reproduced
+the same loss for E1, EE1, TB1, STV1 and P1; the compatibility read now applies
+to every non-BC1 family. BC1 retains its existing post-grant recovery.
 
 The queued read rejects a stopped/disconnected/replaced client and skips an
 already-available device. Duplicate SUBACKs cannot schedule duplicate reads.
 
 ## Reproduction and limits
 
-Eight focused tests cover both S1 models, On/Off responses and lifecycle guards.
-The four fast-response tests fail on the released implementation and pass with
-the correction. A simulated device replies immediately to the normal GET;
-non-retained responses before subscription are lost and it ignores raw search
-requests. That response policy is a test scenario, not a claim about firmware.
+Eighteen focused tests cover seven product models, On/Off responses and lifecycle
+guards. Fourteen fast-response cases demonstrate why the fix cannot be restricted
+to S1. P1 only receives simulated power data in response to a request containing
+d1; its pool settings query is not treated as a power read. In the real-broker
+reproduction, simulated lights reply immediately to the normal GET; non-retained
+responses before subscription are lost and raw search requests are ignored.
+That response policy is a test scenario, not a claim about firmware.
 
 Real Paho and local Mosquitto tests compare v0.2.13-8 with the correction:
 
@@ -75,3 +79,36 @@ physical device, public reply or release was used.
 This establishes and fixes a real transport loss case. It does not establish
 that this is the sole cause of Jonathan's no-reply log or resolve app-favourite
 import. Physical recovery remains unconfirmed.
+
+## Full startup continuation and second defect
+
+The server pass also compared login identity, profile and device discovery,
+certificate resolution, Paho options, subscription callbacks, reconnect state,
+entity startup and maintenance with v0.2.11-2 and the existing APK evidence.
+Login identity, initial profile/discovery sequence and private-key handoff have
+no new demonstrated mismatch in this comparison. HTTP headers, certificate
+routing/cache and TLS restrictions remain the separately documented audit
+changes; successful MQTT connection does not prove their entire vendor context.
+
+A second reproducible defect is independent of the lost-reply case: failure of
+`prp/#`, the optional debug wildcard, was handled as a required subscription
+failure. Debug logging could therefore disconnect otherwise-working devices.
+Diagnostic packet IDs are now tracked separately. A queue failure, rejected
+grant or empty diagnostic grant logs its outcome but does not affect required
+reply subscriptions or transport readiness. Required subscription failure still
+fails startup. All three new failure cases fail before this correction and pass
+afterward. Jonathan's latest log grants the wildcard; this is not claimed as
+his cause.
+
+Expanded mutual-TLS reproduction with delayed SUBACKs uses S1-30, S1-5, E1-60,
+EE1-60, TB1 and STV1. Released -8 loses fast normal replies on startup and
+reconnect for all six; corrected code receives fresh power reports for all six.
+The P1 path is covered by unit tests, not this six-light broker simulation.
+See `apk-audit/startup-all-family-broker-validation.json` and the server script
+`/root/codex-work/lepro-stock-mqtt-research/broker-test/startup-all-families-repro.py`.
+No broker, proxy or HA instance is left running from these tests.
+
+Final checks for this continuation: 868 unit tests, Ruff, compileall, the APK
+request checker and ZIP build/verification. Offline real-HA assertions were
+updated for the post-grant reads but were not executed locally; no HA instance
+was started and no CI run or PR was created.

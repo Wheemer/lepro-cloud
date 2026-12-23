@@ -168,5 +168,10 @@ remain insufficient evidence of power state.
 
 The earlier APK timer alignment was insufficient for a clean HA session with
 fast non-retained replies. See [subscription-order investigation](S1-STARTUP-SUBSCRIPTION-ORDER.md)
-for the released-code reproduction, source call chain and narrowly scoped
+for the released-code reproduction, source call chain and per-device
 post-grant compatibility read. Physical-device recovery remains unconfirmed.
+
+The continuation also separates optional wildcard diagnostics from required
+MQTT subscriptions, preventing debug-only subscription failure from taking the
+entry offline. Neither correction is evidence that Jonathan's physical setup
+is now fixed.
