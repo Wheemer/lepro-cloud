@@ -4,6 +4,10 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
+## v0.2.13-9 prerelease
+
+See the [full release notes](docs/releases/v0.2.13-9.md) for subscription-ready MQTT startup reads and diagnostic failure handling.
+
 ## v0.2.13-8 prerelease
 
 See the [full release notes](docs/releases/v0.2.13-8.md) for the full APK request audit corrections across product families.
