@@ -163,3 +163,10 @@ remain insufficient evidence of power state.
   and routing, not Lepro broker authorization or firmware.
 - Task-owned broker container and TLS proxy removed after testing. No live HA,
   Lepro account, phone, physical lights, public issue reply or release used.
+
+## Subsequent S1 startup correction
+
+The earlier APK timer alignment was insufficient for a clean HA session with
+fast non-retained replies. See [subscription-order investigation](S1-STARTUP-SUBSCRIPTION-ORDER.md)
+for the released-code reproduction, source call chain and narrowly scoped
+post-grant compatibility read. Physical-device recovery remains unconfirmed.

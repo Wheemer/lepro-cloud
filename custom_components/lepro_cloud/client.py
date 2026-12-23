@@ -1916,6 +1916,26 @@ class LeproCoordinator:
                         self.hass.loop.call_soon_threadsafe(
                             self._start_device_reads, client, did
                         )
+                    elif product_series(self.devices[did]).startswith("S1-"):
+                        # HA's clean session has no prior reply subscription.
+                        # Restore the working post-grant read from v0.2.11-2:
+                        # a fast non-retained response to the earlier APK pool
+                        # request may have arrived before subscriptions existed.
+                        self.hass.loop.call_soon_threadsafe(
+                            self._read_s1_after_subscription, client, did
+                        )
+
+    def _read_s1_after_subscription(self, client: mqtt.Client, did: str) -> None:
+        """Recover a missing first S1 report after its reply routes are granted."""
+        if (self._stopping or client is not self.client or not self.connected
+            or did not in self.devices or self.device_available(did)):
+            return
+        _LOGGER.debug(
+            "Lepro S1 post-subscription state read: device=%s",
+            device_index(self.devices, did),
+        )
+        self._start_device_reads(client, did)
+        self._probe_online(did)
 
     def _run_pool_start(self, client: mqtt.Client, did: str) -> None:
         handle = self._pool_start_timers.pop(did, None)

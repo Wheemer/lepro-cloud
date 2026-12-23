@@ -387,7 +387,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/getr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 2)
+    assert len(mqtt_client.publishes) == 4
     topic, payload, qos = mqtt_client.publishes[0]
     assert qos == 0
     request = json.loads(payload)
@@ -479,7 +479,11 @@ def test_s1_control_three_startup_adds_apk_search_device(series) -> None:
     assert coordinator._pending_device_subscriptions["123"]
     before = len(mqtt_client.publishes)
     _confirm_subscriptions(coordinator)
-    assert len(mqtt_client.publishes) == before
+    assert len(mqtt_client.publishes) == before + 2
+    assert mqtt_client.publishes[-2][0] == "le/123/prp/get"
+    assert mqtt_client.publishes[-1] == (
+        "le/123/prp/dsr/app/get", '{"d":["d1"]}', 0,
+    )
 
 
 def test_mqtt_pool_request_does_not_invent_scene_fields_for_unlisted_series() -> None:

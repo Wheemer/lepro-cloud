@@ -279,3 +279,83 @@ def test_apk_explicit_reconnect_cap_overrides_library_default():
     client = _load_client_module()
     assert client.MQTT_RECONNECT_MIN_DELAY == 1
     assert client.MQTT_RECONNECT_MAX_DELAY == 30
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("power", [0, 1])
+def test_s1_fast_nonretained_reply_is_recovered_after_subscription_grant(series, power):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(
+            types.SimpleNamespace(loop=asyncio.get_running_loop()), None,
+            api=types.SimpleNamespace(),
+        )
+        co.devices = {"123": {"did": "123", "type": 1, "series": series, "control": 3}}
+        received = []
+
+        class FastDevice(RecordingMqttClient):
+            granted = False
+
+            def publish(self, topic, payload, qos=0):
+                super().publish(topic, payload, qos)
+                # A non-retained reply before the subscription exists is lost.
+                if self.granted and topic == "le/123/prp/get":
+                    received.append(json.loads(payload))
+                    co._on_message(self, None, types.SimpleNamespace(
+                        topic="le/123/prp/getr",
+                        payload=json.dumps({"d": {"d1": power}}).encode(),
+                    ))
+
+        co.client = FastDevice()
+        co.connected = True
+        co._run_pool_start(co.client, "123")
+        co._subscribe_device(co.client, "123")
+        assert len(co.client.publishes) == 3
+        assert not co.device_available("123")
+        co.client.granted = True
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert received, "No normal read follows the reply subscription grant"
+        assert co.device_available("123")
+        assert co.states["123"]["d1"] == power
+        before = len(co.client.publishes)
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        assert len(co.client.publishes) == before
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("transition", ["stopped", "disconnected", "replaced", "already_fresh"])
+def test_s1_post_subscription_read_respects_lifecycle_and_freshness(transition):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1}}
+        co.client = RecordingMqttClient()
+        co.connected = True
+        co._subscribe_device(co.client, "123")
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        if transition == "stopped":
+            co._stopping = True
+        elif transition == "disconnected":
+            co.connected = False
+        elif transition == "replaced":
+            co.client = RecordingMqttClient()
+        else:
+            co._fresh.add("123")
+            co.states["123"] = {"d1": 0, "online": 1}
+        before = len(co.client.publishes)
+        await asyncio.sleep(0)
+        assert len(co.client.publishes) == before
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())
