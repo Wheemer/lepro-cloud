@@ -411,8 +411,12 @@ def test_v3_and_v2_scene_requests_use_android_headers(monkeypatch: Any) -> None:
     }
     assert all(request["headers"] == expected for request in session.requests[:3])
     profile_headers = session.requests[-1]["headers"]
-    assert profile_headers == expected
-    assert "token" not in profile_headers
+    assert profile_headers == {
+        "App-Name": "Lepro", "App-Version": "1.0.9.269", "Platform": "2",
+        "Language": "en", "Slanguage": "en", "Timestamp": "1720000000",
+        "User-Agent": "LE/1.0.9.269 (Home Assistant)",
+        "Authorization": "Bearer fixture-token", "token": "fixture-token",
+    }
 
 
 def test_scene_response_keeps_apk_list_and_logs_only_counts(caplog) -> None:
@@ -711,7 +715,7 @@ def test_certificate_refuses_unsafe_destinations_before_request(url):
     assert session.requests == []
 
 
-def test_certificate_initial_download_routes_to_active_api_origin():
+def test_certificate_keeps_validated_profile_destination_and_isolates_credentials():
     module = _load_client_module()
     session = RecordingSession([FakeResponse("PEM"), FakeResponse("PEM")])
     api = _api(module, session)
@@ -719,9 +723,11 @@ def test_certificate_initial_download_routes_to_active_api_origin():
     for host in ("api-eu-iot.lepro.com", "static.lepro.com"):
         assert asyncio.run(api.async_text(f"https://{host}/client.pem")) == "PEM"
     assert session.requests[0]["headers"]["Authorization"] == "Bearer test-token"
-    assert session.requests[1]["headers"]["Authorization"] == "Bearer test-token"
-    assert all(request["url"] == "https://api-eu-iot.lepro.com/client.pem"
-               for request in session.requests)
+    assert session.requests[0]["headers"]["token"] == "test-token"
+    assert session.requests[1]["headers"] == {}
+    assert [request["url"] for request in session.requests] == [
+        "https://api-eu-iot.lepro.com/client.pem", "https://static.lepro.com/client.pem",
+    ]
 
 
 @pytest.mark.parametrize("location", ["http://static.lepro.com/cert", "https://attacker.invalid/cert", "//127.0.0.1/cert"])
@@ -1062,9 +1068,12 @@ def test_certificate_regional_routing_preserves_encoded_path_and_query(source):
     )) == "PEM"
     request = session.requests[0]
     assert request["url"] == (
-        "https://api-eu-iot.lepro.com/certs/a%2Fb.pem?signature=a%2Bb&version=2"
+        f"https://{source}/certs/a%2Fb.pem?signature=a%2Bb&version=2"
     )
-    assert request["headers"]["Authorization"] == "Bearer test-token"
+    if source == "api-eu-iot.lepro.com":
+        assert request["headers"]["Authorization"] == "Bearer test-token"
+    else:
+        assert request["headers"] == {}
 
 
 @pytest.mark.parametrize("reference", ["/certs/client.pem", "certs/client.pem", "//static.lepro.com/certs/client.pem", "HTTPS://static.lepro.com/certs/client.pem"])
@@ -1074,8 +1083,15 @@ def test_certificate_retrofit_references_use_regional_https(reference):
     api = _api(module, session)
     api.token = "fixture-token"
     assert asyncio.run(api.async_text(reference)) == "PEM"
-    assert session.requests[0]["url"] == "https://api-eu-iot.lepro.com/certs/client.pem"
-    assert session.requests[0]["headers"]["Authorization"] == "Bearer fixture-token"
+    from urllib.parse import urlsplit
+    request = session.requests[0]
+    expected_host = "static.lepro.com" if "static.lepro.com" in reference else "api-eu-iot.lepro.com"
+    assert urlsplit(request["url"]).hostname == expected_host
+    assert urlsplit(request["url"]).path == "/certs/client.pem"
+    if expected_host == "api-eu-iot.lepro.com":
+        assert request["headers"]["Authorization"] == "Bearer fixture-token"
+    else:
+        assert request["headers"] == {}
 
 
 @pytest.mark.parametrize("reference", ["//attacker.invalid/cert.pem", "//user:password@static.lepro.com/cert.pem", "/cert.pem#fragment"])

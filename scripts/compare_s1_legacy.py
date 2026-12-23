@@ -98,6 +98,42 @@ def run(root, series):
     return result
 
 
+def connection_context():
+    mod = sys.modules["custom_components.lepro_cloud.client"]
+    mod._now_seconds = lambda: 1720000000
+    api = mod.LeproApi(None, "europe")
+    api.token = "offline-token"
+    api.secret = "offline-secret"
+    co = mod.LeproCoordinator(None, None, api=api)
+    co.devices = {"123": {"series": "S1-30", "type": 1}}
+    co._start_mqtt(
+        {"host": "mqtt-eu.lepro.com", "port": 8883},
+        {
+            "root": "offline-ca",
+            "cert": "offline-cert",
+            "key": "offline-key",
+            "key_password": "offline-secret",
+        },
+    )
+    try:
+        client = co.client
+        return {
+            "rest_headers": api._headers(),
+            "scene_headers": api._headers(scene_list=True),
+            "client_id": client.client_id,
+            "endpoint": client.connected_to,
+            "connect_timeout": getattr(client, "connect_timeout", 5),
+            "reconnect": client.reconnect_delay,
+            "certificate_roles": {
+                name: Path(client.tls_kwargs[name]).read_text()
+                for name in ("ca_certs", "certfile", "keyfile")
+            },
+            "key_password": client.tls_kwargs["keyfile_password"],
+        }
+    finally:
+        co.tmp.cleanup()
+
+
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     names = subprocess.check_output(
@@ -122,11 +158,14 @@ with tempfile.TemporaryDirectory() as temp:
     out = {}
     for series in ["S1-5", "S1-30"]:
         old = run(root / "custom_components/lepro_cloud", series)
+        old_context = connection_context()
         new = run(repo / "custom_components/lepro_cloud", series)
+        new_context = connection_context()
+        assert old_context == new_context, (old_context, new_context)
         out[series] = {"working": old, "restored": new}
         for key in old:
             assert old[key] == new[key], (series, key, old[key], new[key])
     Path("/tmp/lepro-s1-legacy-differential.json").write_text(json.dumps(out, indent=2))
     print(
-        "Exact legacy S1 subscriptions, payload bytes, startup/retries, ACK/timeout, maintenance, search replies, commands and reconnect matched on both models"
+        "Legacy S1 REST headers, certificate inputs, connection options and wire lifecycle match on both models (TLS 1.2 security floor retained)"
     )
