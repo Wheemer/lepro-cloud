@@ -491,3 +491,38 @@ def test_required_subscription_rejection_blocks_already_queued_page_reads(series
         co._cancel_pool_connect_timers()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", ["return_code", "exception"])
+def test_failed_post_grant_state_publish_stops_followup_page_reads(failure, caplog):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1, "control": 3}}
+
+        class Broker(RecordingMqttClient):
+            def publish(self, topic, payload, qos=0):
+                super().publish(topic, payload, qos)
+                if topic == "le/123/prp/get":
+                    if failure == "exception":
+                        raise OSError("private-publish-fixture")
+                    return types.SimpleNamespace(rc=4)
+                return types.SimpleNamespace(rc=0)
+
+        co.client = Broker()
+        co.connected = True
+        co._subscribe_device(co.client, "123")
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(co.client.publishes) == 1
+        assert co.client.publishes[0][0] == "le/123/prp/get"
+        assert not co.connected
+        assert co._refresh_requested.is_set()
+        assert "private-publish-fixture" not in caplog.text
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())

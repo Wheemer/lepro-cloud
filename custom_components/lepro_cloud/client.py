@@ -1954,7 +1954,8 @@ class LeproCoordinator:
                 "Lepro post-subscription state read: device=%s",
                 device_index(self.devices, did),
             )
-            self._start_device_reads(client, did)
+            if not self._start_device_reads(client, did):
+                return
         # The APK home row and device page are separate from its pool timer.
         # Initialize those HA entity settings only after reply routes exist;
         # fresh power alone does not mean the page properties were received.
@@ -1970,11 +1971,11 @@ class LeproCoordinator:
 
     def _start_device_reads(
         self, client: mqtt.Client, did: str, *, allow_before_subscribe: bool = False
-    ) -> None:
+    ) -> bool:
         """Send the connection-pool state read at its scheduled point."""
         if (self._stopping or client is not self.client or did not in self.devices
             or getattr(self, "_subscriptions_failed", False)):
-            return
+            return False
         if not self._publish_state_query(
             client, did, allow_before_subscribe=allow_before_subscribe
         ):
@@ -1982,8 +1983,10 @@ class LeproCoordinator:
                 self._set_transport_state, client, False
             )
             self._request_refresh()
+            return False
         elif is_light(self.devices[did]) and product_series(self.devices[did]) == "BC1":
             self._probe_online(did)
+        return True
 
     def _publish_screen_reads(self, did: str) -> None:
         """Initialize entity settings with separate APK screen operations.

@@ -192,3 +192,20 @@ client-source SHA256 identifies the corrected file used in this run.
 These negative-path fixes are not claimed as Jonathan's cause: his log shows
 successful subscription grants and no corresponding exception. No physical
 validation, live HA access, public reply, push or release was performed.
+
+## Publish-failure continuation review
+
+One additional failure-path defect was reproduced during the next complete diff
+review: `_start_device_reads` reported failure only by queueing a transport
+update, so the post-grant callback continued to queue home/page reads before
+that update ran. A failed publish return code and a foreign publish exception
+both demonstrate this. The method now returns success/failure explicitly and
+the callback stops immediately after failure. The exception test also checks
+that the foreign error text does not appear in diagnostic logs.
+
+882 unit tests, Ruff, compileall and ZIP verification pass. The three-version
+mutual-TLS startup/reconnect comparison was rerun against the corrected source;
+working -2 and the correction receive reports for all six simulated light
+models while -8 does not. No further startup mismatch was demonstrated in
+this pass. This is still not physical-device validation. Task broker and proxy
+were removed; nothing was pushed, posted or published and live HA was untouched.
