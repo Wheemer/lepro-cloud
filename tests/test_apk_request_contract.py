@@ -313,7 +313,7 @@ def test_fast_nonretained_reply_is_recovered_after_subscription_grant(series, po
         co.connected = True
         co._run_pool_start(co.client, "123")
         co._subscribe_device(co.client, "123")
-        assert len(co.client.publishes) == (2 if series == "P1" else 4 if series == "STV1" else 3)
+        assert len(co.client.publishes) == 1
         assert not co.device_available("123")
         co.client.granted = True
         mid = next(iter(co._subscription_devices))
@@ -333,7 +333,7 @@ def test_fast_nonretained_reply_is_recovered_after_subscription_grant(series, po
 
 
 @pytest.mark.parametrize("transition", ["stopped", "disconnected", "replaced", "already_fresh"])
-def test_s1_post_subscription_read_respects_lifecycle_and_freshness(transition):
+def test_post_subscription_read_respects_lifecycle_and_freshness(transition):
     import types
 
     async def run():
@@ -356,7 +356,13 @@ def test_s1_post_subscription_read_respects_lifecycle_and_freshness(transition):
             co.states["123"] = {"d1": 0, "online": 1}
         before = len(co.client.publishes)
         await asyncio.sleep(0)
-        assert len(co.client.publishes) == before
+        if transition == "already_fresh":
+            # Fresh power skips a redundant pool read, not page initialization.
+            assert co.client.publishes[before:] == [
+                ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0),
+            ]
+        else:
+            assert len(co.client.publishes) == before
         co._cancel_pool_connect_timers()
 
     asyncio.run(run())
@@ -393,3 +399,44 @@ def test_optional_diagnostic_subscription_cannot_break_required_startup(failure,
     assert not getattr(co, "_subscriptions_failed", False)
     assert not co._pending_device_subscriptions
     assert co._mqtt_summaries["123"]["subscriptions_acked"] == 4
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30", "E1-60", "STV1"])
+@pytest.mark.parametrize("power_already_fresh", [False, True])
+def test_device_page_state_read_runs_after_reply_routes_exist(series, power_already_fresh):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {"123": {"did": "123", "series": series, "type": 1, "control": 3}}
+
+        class Broker(RecordingMqttClient):
+            granted = False
+
+            def publish(self, topic, payload, qos=0):
+                super().publish(topic, payload, qos)
+                fields = json.loads(payload)["d"]
+                if self.granted and topic.endswith("/dsr/app/get") and "d50" in fields:
+                    co._on_message(self, None, types.SimpleNamespace(
+                        topic="le/123/prp/dsr/app/getr",
+                        payload=b'{"d":{"d1":1,"d52":500,"d53":30}}',
+                    ))
+
+        co.client = Broker()
+        co.connected = True
+        co._run_pool_start(co.client, "123")
+        co._subscribe_device(co.client, "123")
+        assert not co.states.get("123")
+        if power_already_fresh:
+            co._apply_report("123", {"d1": 1, "online": 1})
+        co.client.granted = True
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert co.states.get("123", {}).get("d52") == 500
+        assert co.states["123"]["d53"] == 30
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())

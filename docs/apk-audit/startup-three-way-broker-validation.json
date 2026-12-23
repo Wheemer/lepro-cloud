@@ -1,0 +1,724 @@
+{
+  "working_v0.2.11-2": {
+    "first": {
+      "123": true,
+      "124": true,
+      "125": true,
+      "126": true,
+      "127": true,
+      "128": true
+    },
+    "reconnect": {
+      "123": true,
+      "124": true,
+      "125": true,
+      "126": true,
+      "127": true,
+      "128": true
+    },
+    "events": [
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "d53"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "d53"
+        ]
+      },
+      {
+        "request": "le/125/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/126/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/127/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/128/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d157",
+          "d172",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "d53"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "d53"
+        ]
+      },
+      {
+        "request": "le/125/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/126/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/127/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/128/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d157",
+          "d172",
+          "d53"
+        ]
+      }
+    ]
+  },
+  "released_v0.2.13-8": {
+    "first": {
+      "123": false,
+      "124": false,
+      "125": false,
+      "126": false,
+      "127": false,
+      "128": false
+    },
+    "reconnect": {
+      "123": false,
+      "124": false,
+      "125": false,
+      "126": false,
+      "127": false,
+      "128": false
+    },
+    "events": [
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/125/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/126/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/127/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5"
+        ]
+      },
+      {
+        "request": "le/128/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/125/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/126/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/127/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5"
+        ]
+      },
+      {
+        "request": "le/128/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      }
+    ]
+  },
+  "corrected": {
+    "first": {
+      "123": true,
+      "124": true,
+      "125": true,
+      "126": true,
+      "127": true,
+      "128": true
+    },
+    "reconnect": {
+      "123": true,
+      "124": true,
+      "125": true,
+      "126": true,
+      "127": true,
+      "128": true
+    },
+    "events": [
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/125/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/126/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/127/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5"
+        ]
+      },
+      {
+        "request": "le/128/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/125/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/126/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/127/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5"
+        ]
+      },
+      {
+        "request": "le/128/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/125/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/126/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/127/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5"
+        ]
+      },
+      {
+        "request": "le/128/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/123/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/124/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      },
+      {
+        "request": "le/125/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/126/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52",
+          "d53"
+        ]
+      },
+      {
+        "request": "le/127/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5"
+        ]
+      },
+      {
+        "request": "le/128/prp/get",
+        "fields": [
+          "online",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d50",
+          "d52"
+        ]
+      }
+    ]
+  },
+  "corrected_client_sha256": "bb2c1b5800005efd8a6977c2aaf22a991d3ec73465eda488be7c67ccdfffd62c",
+  "task_broker_and_tls_proxy_removed": true
+}

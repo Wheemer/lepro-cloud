@@ -42,14 +42,16 @@ subscriptions. We do not have a live app packet trace for the affected strips.
 
 After the four reply topics have been successfully granted,
 queue one normal state read and the existing app-style power probe if no fresh
-available state has arrived. Keep the original pool and screen requests intact.
+available state has arrived. Preserve the APK pool payload and timer; home/page
+payloads now run after the reply grants rather than when SUBSCRIBE is queued.
 This restores the working v0.2.11-2 post-grant communication opportunity, rather
 than guessing availability from a queued publish. The follow-up audit reproduced
 the same loss for E1, EE1, TB1, STV1 and P1; the compatibility read now applies
 to every non-BC1 family. BC1 retains its existing post-grant recovery.
 
-The queued read rejects a stopped/disconnected/replaced client and skips an
-already-available device. Duplicate SUBACKs cannot schedule duplicate reads.
+The queued callback rejects a stopped/disconnected/replaced client. It skips a
+redundant normal pool read when power is already fresh, but still initializes
+page properties; power alone is not a complete device-page snapshot. Duplicate SUBACKs cannot schedule duplicate reads.
 
 ## Reproduction and limits
 
@@ -112,3 +114,55 @@ Final checks for this continuation: 868 unit tests, Ruff, compileall, the APK
 request checker and ZIP build/verification. Offline real-HA assertions were
 updated for the post-grant reads but were not executed locally; no HA instance
 was started and no CI run or PR was created.
+
+## Complete caller trace and page initialization correction
+
+`AIotUtils.java:237,314` selects `MqttConnectionPool`; the unused single-client
+class is not assumed to be the active implementation. Its constructor/connect
+callbacks, pool coroutine and wire publication are traced above.
+
+The separate reads have separate callers:
+
+- `main/ui/adapter/HomeDeviceAdapter.java:790-794` checks the device connection
+  during row binding; the binding coroutine calls `getOnline` at line 515.
+- `lamp/ui/base/LightBaseActivity.java:500` requests power during view setup;
+  its network listener also requests power at line 389.
+- `LightBaseActivity.H3` at line 1770 routes cloud page-state refresh to
+  `AIotUtils.searchDevice`; mode classification is in `n2` at line 2748.
+- `MainActivity$checkMqtt$1$onTouchEvent$1` additionally refreshes power after
+  user activity following 60 seconds of inactivity. This is not an autonomous
+  periodic poll and has not been invented as a startup timer.
+- `AIotUtils.getOnline` uses raw action 5 on the search topic. Pool status uses
+  action 2 and the model-specific array. The two requests remain distinct.
+
+The remaining startup defect was that our page reads were coupled to queueing
+SUBSCRIBE, and could all finish before the reply routes existed. The earlier
+post-grant correction repeated normal/power reads but not the full page read.
+The callback now initializes the home probe and page state after successful
+required grants. It does so even if a partial early report already supplied
+power. This is HA's subscription-ready entity lifecycle adaptation; it is not
+presented as a byte-for-byte Android activity scheduler.
+
+Four new regressions first failed before the correction. Coverage was then
+expanded to eight passing cases for S1-5, S1-30, E1-60 and STV1, both with and
+without an already-fresh power report.
+They require a post-grant full-page request before brightness/length data can
+arrive. The normal pool array, command payloads and BC1 recovery remain unchanged.
+
+The three-version real-Paho/Mosquitto mutual-TLS test now loads the whole
+v0.2.11-2 component (including its original protocol helpers), compares released
+v0.2.13-8, and runs the current checkout through the same immediate, non-retained
+normal-response fixture and delayed subscription acknowledgements. The old
+release needs a longer observation window because it sends four separate
+SUBSCRIBE packets per device and the proxy delays every SUBACK serially.
+An initial shorter window was invalid for that comparison and was corrected.
+
+Physical firmware is not simulated: the fixture tests one concrete response
+policy. Working -2 and corrected code receive reports for all six light models
+on startup and reconnect, whereas -8 does not. This explains a transport failure
+that fits the log, not proof of Jonathan's device-side actions.
+
+Final unit suite: 876 passed. Ruff and compileall pass. No local HA instances,
+Lepro account/device access, public replies, pushes or releases were used.
+
+Three-version results: `apk-audit/startup-three-way-broker-validation.json`.

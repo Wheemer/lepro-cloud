@@ -1837,10 +1837,6 @@ class LeproCoordinator:
                 client.subscribe(f"le/{did}/prp/#", qos=0),
                 did=did, kind="diagnostic_wildcard",
             )
-        if product_series(self.devices[did]) != "BC1":
-            # HomeDeviceAdapter.getOnline and LightBaseActivity.searchDevice
-            # publish when mqttConnection is set. They do not wait for SUBACK.
-            self._start_screen_followup_reads(did)
 
     def _check_subscription(
         self, result: Any, *, did: str | None = None, kind: str = "account"
@@ -1943,14 +1939,18 @@ class LeproCoordinator:
     def _read_after_subscription(self, client: mqtt.Client, did: str) -> None:
         """Recover a missing first report after its reply routes are granted."""
         if (self._stopping or client is not self.client or not self.connected
-            or did not in self.devices or self.device_available(did)):
+            or did not in self.devices):
             return
-        _LOGGER.debug(
-            "Lepro post-subscription state read: device=%s",
-            device_index(self.devices, did),
-        )
-        self._start_device_reads(client, did)
-        self._probe_online(did)
+        if not self.device_available(did):
+            _LOGGER.debug(
+                "Lepro post-subscription state read: device=%s",
+                device_index(self.devices, did),
+            )
+            self._start_device_reads(client, did)
+        # The APK home row and device page are separate from its pool timer.
+        # Initialize those HA entity settings only after reply routes exist;
+        # fresh power alone does not mean the page properties were received.
+        self._start_screen_followup_reads(did)
 
     def _run_pool_start(self, client: mqtt.Client, did: str) -> None:
         handle = self._pool_start_timers.pop(did, None)
@@ -1993,7 +1993,7 @@ class LeproCoordinator:
                 self._publish_online_probe(did, list(TV_SCREEN_DATAPOINTS))
 
     def _start_screen_followup_reads(self, did: str) -> None:
-        """Send the APK home-list and cloud-page reads without waiting for SUBACK."""
+        """Initialize home-list and page state after HA's reply routes are ready."""
         if self._stopping or did not in self.devices:
             return
         # HomeDeviceAdapter.getOnline runs when the device row is shown and
