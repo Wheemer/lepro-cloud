@@ -279,3 +279,296 @@ def test_apk_explicit_reconnect_cap_overrides_library_default():
     client = _load_client_module()
     assert client.MQTT_RECONNECT_MIN_DELAY == 1
     assert client.MQTT_RECONNECT_MAX_DELAY == 30
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30", "E1-60", "EE1-60", "TB1", "STV1", "P1"])
+@pytest.mark.parametrize("power", [0, 1])
+def test_fast_nonretained_reply_is_recovered_after_subscription_grant(series, power):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(
+            types.SimpleNamespace(loop=asyncio.get_running_loop()), None,
+            api=types.SimpleNamespace(),
+        )
+        co.devices = {"123": {"did": "123", "type": 2 if series == "P1" else 1, "series": series, "control": 3}}
+        received = []
+
+        class FastDevice(RecordingMqttClient):
+            granted = False
+
+            def publish(self, topic, payload, qos=0):
+                super().publish(topic, payload, qos)
+                # A non-retained reply before the subscription exists is lost.
+                if (self.granted and "d1" in json.loads(payload)["d"]
+                    and topic in {"le/123/prp/get", "le/123/prp/dsr/app/get"}):
+                    received.append(json.loads(payload))
+                    co._on_message(self, None, types.SimpleNamespace(
+                        topic="le/123/prp/getr",
+                        payload=json.dumps({"d": {"d1": power}}).encode(),
+                    ))
+
+        co.client = FastDevice()
+        co.connected = True
+        co._run_pool_start(co.client, "123")
+        co._subscribe_device(co.client, "123")
+        assert len(co.client.publishes) == 1
+        assert not co.device_available("123")
+        co.client.granted = True
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert received, "No normal read follows the reply subscription grant"
+        assert co.device_available("123")
+        assert co.states["123"]["d1"] == power
+        before = len(co.client.publishes)
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        assert len(co.client.publishes) == before
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("transition", ["stopped", "disconnected", "replaced", "already_fresh"])
+def test_post_subscription_read_respects_lifecycle_and_freshness(transition):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1}}
+        co.client = RecordingMqttClient()
+        co.connected = True
+        co._subscribe_device(co.client, "123")
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        if transition == "stopped":
+            co._stopping = True
+        elif transition == "disconnected":
+            co.connected = False
+        elif transition == "replaced":
+            co.client = RecordingMqttClient()
+        else:
+            co._fresh.add("123")
+            co.states["123"] = {"d1": 0, "online": 1}
+        before = len(co.client.publishes)
+        await asyncio.sleep(0)
+        if transition == "already_fresh":
+            # Fresh power skips a redundant pool read, not page initialization.
+            assert co.client.publishes[before:] == [
+                ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0),
+            ]
+        else:
+            assert len(co.client.publishes) == before
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", ["queue", "grant", "empty_grant"])
+def test_optional_diagnostic_subscription_cannot_break_required_startup(failure, caplog):
+    import logging
+    import types
+
+    client = _load_client_module()
+    caplog.set_level(logging.DEBUG, logger=client._LOGGER.name)
+    loop = types.SimpleNamespace(
+        call_soon_threadsafe=lambda fn, *args: fn(*args),
+        call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+    )
+    co = client.LeproCoordinator(types.SimpleNamespace(loop=loop), None, api=types.SimpleNamespace())
+    co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1}}
+
+    class Broker(RecordingMqttClient):
+        def subscribe(self, topic, qos=0):
+            result = super().subscribe(topic, qos)
+            return None if failure == "queue" and isinstance(topic, str) and topic.endswith("/#") else result
+
+    co.client = Broker()
+    co.connected = True
+    co._subscribe_device(co.client, "123")
+    required_mid = next(iter(co._subscription_devices))
+    co._on_subscribe(co.client, None, required_mid, [0] * 4, None)
+    if failure != "queue":
+        optional_mid = len(co.client.subscriptions)
+        co._on_subscribe(co.client, None, optional_mid, [128] if failure == "grant" else [], None)
+    assert co.connected
+    assert not getattr(co, "_subscriptions_failed", False)
+    assert not co._pending_device_subscriptions
+    assert co._mqtt_summaries["123"]["subscriptions_acked"] == 4
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30", "E1-60", "STV1"])
+@pytest.mark.parametrize("power_already_fresh", [False, True])
+def test_device_page_state_read_runs_after_reply_routes_exist(series, power_already_fresh):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {"123": {"did": "123", "series": series, "type": 1, "control": 3}}
+
+        class Broker(RecordingMqttClient):
+            granted = False
+
+            def publish(self, topic, payload, qos=0):
+                super().publish(topic, payload, qos)
+                fields = json.loads(payload)["d"]
+                if self.granted and topic.endswith("/dsr/app/get") and "d50" in fields:
+                    co._on_message(self, None, types.SimpleNamespace(
+                        topic="le/123/prp/dsr/app/getr",
+                        payload=b'{"d":{"d1":1,"d52":500,"d53":30}}',
+                    ))
+
+        co.client = Broker()
+        co.connected = True
+        co._run_pool_start(co.client, "123")
+        co._subscribe_device(co.client, "123")
+        assert not co.states.get("123")
+        if power_already_fresh:
+            co._apply_report("123", {"d1": 1, "online": 1})
+        co.client.granted = True
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert co.states.get("123", {}).get("d52") == 500
+        assert co.states["123"]["d53"] == 30
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())
+
+
+
+def test_optional_diagnostic_subscribe_exception_does_not_escape_or_leak(caplog):
+    import logging
+    import types
+
+    client = _load_client_module()
+    caplog.set_level(logging.DEBUG, logger=client._LOGGER.name)
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1}}
+
+    class Broker(RecordingMqttClient):
+        def subscribe(self, topic, qos=0):
+            if isinstance(topic, str) and topic.endswith("/#"):
+                raise OSError("private-fixture-sentinel")
+            return super().subscribe(topic, qos)
+
+    co.client = Broker()
+    co.connected = True
+    co._subscribe_device(co.client, "123")
+    assert co.connected
+    assert not getattr(co, "_subscriptions_failed", False)
+    assert co._pending_device_subscriptions["123"]
+    assert "private-fixture-sentinel" not in caplog.text
+
+
+@pytest.mark.parametrize("series", ["S1-30", "E1-60", "BC1"])
+def test_required_subscription_rejection_blocks_already_queued_page_reads(series):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {
+            did: {"did": did, "series": series, "type": 1, "control": 3}
+            for did in ("123", "124")
+        }
+        co.client = RecordingMqttClient()
+        co.connected = True
+        co._subscribe_device(co.client, "123")
+        co._subscribe_device(co.client, "124")
+        mids = {did: mid for mid, did in co._subscription_devices.items()}
+        co._on_subscribe(co.client, None, mids["123"], [0] * 4, None)
+        co._on_subscribe(co.client, None, mids["124"], [128] * 4, None)
+        await asyncio.sleep(0)
+        assert not co.connected
+        assert not co.client.publishes
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", ["return_code", "exception"])
+def test_failed_post_grant_state_publish_stops_followup_page_reads(failure, caplog):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1, "control": 3}}
+
+        class Broker(RecordingMqttClient):
+            def publish(self, topic, payload, qos=0):
+                super().publish(topic, payload, qos)
+                if topic == "le/123/prp/get":
+                    if failure == "exception":
+                        raise OSError("private-publish-fixture")
+                    return types.SimpleNamespace(rc=4)
+                return types.SimpleNamespace(rc=0)
+
+        co.client = Broker()
+        co.connected = True
+        co._subscribe_device(co.client, "123")
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(co.client.publishes) == 1
+        assert co.client.publishes[0][0] == "le/123/prp/get"
+        assert not co.connected
+        assert co._refresh_requested.is_set()
+        assert "private-publish-fixture" not in caplog.text
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("suffix", ["getr", "rpt", "dsr/app/getr"])
+@pytest.mark.parametrize("case", ["off", "on", "length", "offline", "bad_power", "bad_online", "bad_envelope"])
+def test_subscribed_s1_startup_reply_matrix(series, suffix, case):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {"123": {"did": "123", "series": series, "type": 1, "control": 3}}
+        co.client = RecordingMqttClient()
+        co.connected = True
+        co._subscribe_device(co.client, "123")
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        bodies = {
+            "off": {"d": {"d1": 0}},
+            "on": {"d": {"d1": 1}},
+            "length": {"d": {"d53": 30}},
+            "offline": {"d": {"online": 0, "d1": 1}},
+            "bad_power": {"d": {"d1": "invalid"}},
+            "bad_online": {"d": {"online": "invalid", "d1": 1}},
+            "bad_envelope": [],
+        }
+        co._on_message(co.client, None, types.SimpleNamespace(
+            topic=f"le/123/prp/{suffix}",
+            payload=json.dumps(bodies[case]).encode(),
+        ))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert co.device_available("123") == (case in {"off", "on"})
+        if case in {"off", "on"}:
+            assert co.states["123"]["d1"] == int(case == "on")
+        elif case == "length":
+            assert co.states["123"] == {"d53": 30}
+        elif case == "offline":
+            assert co.states["123"]["online"] == 0
+        else:
+            assert not co.states.get("123")
+        assert all(topic.endswith("/get") for topic, _, _ in co.client.publishes)
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())

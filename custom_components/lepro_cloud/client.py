@@ -868,6 +868,7 @@ class LeproCoordinator:
         self._last_health_query_at: dict[str, float] = {}
         self._subscription_devices: dict[int, str] = {}
         self._pending_device_subscriptions: dict[str, set[int]] = {}
+        self._diagnostic_subscription_mids: set[int] = set()
         self._pending_commands: dict[int, tuple[str, float]] = {}
         self._command_lock = threading.Lock()
         self._command_timers: set[asyncio.TimerHandle] = set()
@@ -1763,6 +1764,7 @@ class LeproCoordinator:
             self._subscriptions_failed = False
             self._subscription_devices = {}
             self._pending_device_subscriptions = {}
+            self._diagnostic_subscription_mids = set()
             for did, device in self.devices.items():
                 if product_series(device) != "BC1":
                     # APK completeConnection calls subscribe(), which delays 200 ms,
@@ -1831,14 +1833,17 @@ class LeproCoordinator:
             self._subscription_devices[result[1]] = did
             self._pending_device_subscriptions[did].add(result[1])
         if _LOGGER.isEnabledFor(logging.DEBUG):
-            self._check_subscription(
-                client.subscribe(f"le/{did}/prp/#", qos=0),
-                did=did, kind="diagnostic_wildcard",
-            )
-        if product_series(self.devices[did]) != "BC1":
-            # HomeDeviceAdapter.getOnline and LightBaseActivity.searchDevice
-            # publish when mqttConnection is set. They do not wait for SUBACK.
-            self._start_screen_followup_reads(did)
+            try:
+                diagnostic = client.subscribe(f"le/{did}/prp/#", qos=0)
+            except Exception as err:  # noqa: BLE001 - diagnostic failure is optional
+                log_failure(
+                    _LOGGER, logging.DEBUG,
+                    "Lepro optional MQTT diagnostic subscription failed", err,
+                )
+            else:
+                self._check_subscription(
+                    diagnostic, did=did, kind="diagnostic_wildcard",
+                )
 
     def _check_subscription(
         self, result: Any, *, did: str | None = None, kind: str = "account"
@@ -1851,6 +1856,12 @@ class LeproCoordinator:
             mid,
             safe_code(result[0]) if result is not None else None,
         )
+        if kind == "diagnostic_wildcard":
+            if result is not None and result[0] == mqtt.MQTT_ERR_SUCCESS:
+                self.__dict__.setdefault("_diagnostic_subscription_mids", set()).add(mid)
+            else:
+                _LOGGER.debug("Lepro optional MQTT diagnostic subscription unavailable")
+            return
         if result is None or result[0] != mqtt.MQTT_ERR_SUCCESS:
             self._subscriptions_failed = True
             _LOGGER.warning(
@@ -1887,6 +1898,14 @@ class LeproCoordinator:
             mid if type(mid) is int else None,
             [safe_code(code) for code in reason_codes],
         )
+        diagnostics = self.__dict__.setdefault("_diagnostic_subscription_mids", set())
+        if mid in diagnostics:
+            diagnostics.remove(mid)
+            _LOGGER.debug(
+                "Lepro optional MQTT diagnostic subscription result: accepted=%s",
+                bool(reason_codes) and not any(_reason_failed(code) for code in reason_codes),
+            )
+            return
         did = getattr(self, "_subscription_devices", {}).pop(mid, None)
         if (not reason_codes
             or (did is not None and len(reason_codes) != len(subscription_topics(did)))
@@ -1916,6 +1935,31 @@ class LeproCoordinator:
                         self.hass.loop.call_soon_threadsafe(
                             self._start_device_reads, client, did
                         )
+                    else:
+                        # HA's clean session has no prior reply subscription.
+                        # Every family can lose a fast non-retained response
+                        # to the pool read before its reply routes exist.
+                        self.hass.loop.call_soon_threadsafe(
+                            self._read_after_subscription, client, did
+                        )
+
+    def _read_after_subscription(self, client: mqtt.Client, did: str) -> None:
+        """Recover a missing first report after its reply routes are granted."""
+        if (self._stopping or client is not self.client or not self.connected
+            or getattr(self, "_subscriptions_failed", False)
+            or did not in self.devices):
+            return
+        if not self.device_available(did):
+            _LOGGER.debug(
+                "Lepro post-subscription state read: device=%s",
+                device_index(self.devices, did),
+            )
+            if not self._start_device_reads(client, did):
+                return
+        # The APK home row and device page are separate from its pool timer.
+        # Initialize those HA entity settings only after reply routes exist;
+        # fresh power alone does not mean the page properties were received.
+        self._start_screen_followup_reads(did)
 
     def _run_pool_start(self, client: mqtt.Client, did: str) -> None:
         handle = self._pool_start_timers.pop(did, None)
@@ -1927,10 +1971,11 @@ class LeproCoordinator:
 
     def _start_device_reads(
         self, client: mqtt.Client, did: str, *, allow_before_subscribe: bool = False
-    ) -> None:
+    ) -> bool:
         """Send the connection-pool state read at its scheduled point."""
-        if self._stopping or client is not self.client or did not in self.devices:
-            return
+        if (self._stopping or client is not self.client or did not in self.devices
+            or getattr(self, "_subscriptions_failed", False)):
+            return False
         if not self._publish_state_query(
             client, did, allow_before_subscribe=allow_before_subscribe
         ):
@@ -1938,8 +1983,10 @@ class LeproCoordinator:
                 self._set_transport_state, client, False
             )
             self._request_refresh()
+            return False
         elif is_light(self.devices[did]) and product_series(self.devices[did]) == "BC1":
             self._probe_online(did)
+        return True
 
     def _publish_screen_reads(self, did: str) -> None:
         """Initialize entity settings with separate APK screen operations.
@@ -1958,7 +2005,7 @@ class LeproCoordinator:
                 self._publish_online_probe(did, list(TV_SCREEN_DATAPOINTS))
 
     def _start_screen_followup_reads(self, did: str) -> None:
-        """Send the APK home-list and cloud-page reads without waiting for SUBACK."""
+        """Initialize home-list and page state after HA's reply routes are ready."""
         if self._stopping or did not in self.devices:
             return
         # HomeDeviceAdapter.getOnline runs when the device row is shown and

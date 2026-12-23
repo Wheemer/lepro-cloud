@@ -387,7 +387,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/getr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 2)
+    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 3)
     topic, payload, qos = mqtt_client.publishes[0]
     assert qos == 0
     request = json.loads(payload)
@@ -403,7 +403,8 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
         assert payload == json.dumps(request, separators=(",", ":"))
         assert not getattr(coordinator, "_s1_read_timers", {})
-        assert mqtt_client.publishes[1] == (
+        assert mqtt_client.publishes[1][0] == "le/123/prp/get"
+        assert mqtt_client.publishes[2] == (
             "le/123/prp/dsr/app/get",
             '{"d":["d1"]}',
             0,
@@ -468,18 +469,15 @@ def test_s1_control_three_startup_adds_apk_search_device(series) -> None:
     coordinator._on_connect(mqtt_client, None, None, 0, None)
     coordinator._run_pool_start(mqtt_client, "123")
     coordinator._subscribe_device(mqtt_client, "123")
-    assert mqtt_client.publishes[1:] == [
-        ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0),
-        (
-            "le/123/prp/dsr/app/get",
-            '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
-            0,
-        ),
-    ]
+    assert len(mqtt_client.publishes) == 1
     assert coordinator._pending_device_subscriptions["123"]
-    before = len(mqtt_client.publishes)
     _confirm_subscriptions(coordinator)
-    assert len(mqtt_client.publishes) == before
+    assert len(mqtt_client.publishes) == 4
+    assert mqtt_client.publishes[1][0] == "le/123/prp/get"
+    assert mqtt_client.publishes[2:] == [
+        ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0),
+        ("le/123/prp/dsr/app/get", '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}', 0),
+    ]
 
 
 def test_mqtt_pool_request_does_not_invent_scene_fields_for_unlisted_series() -> None:
@@ -1151,11 +1149,7 @@ def test_s1_subscription_delay_and_disconnect_cancel(series):
         ("le/123/prp/getr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert co.client.publishes[1] == (
-        "le/123/prp/dsr/app/get",
-        '{"d":["d1"]}',
-        0,
-    )
+    assert len(co.client.publishes) == 1
     assert co._pending_device_subscriptions["123"]
     co._on_connect(co.client, None, None, 0, None)
     pending = [item for item in scheduled if item[0] in (0.1, 0.2) and not item[3].cancelled]

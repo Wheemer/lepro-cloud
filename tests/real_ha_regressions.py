@@ -41,6 +41,7 @@ RUN_ID = str(time.time_ns())
 def _confirm_subscriptions(coordinator):
     """Advance scheduled pool callbacks in HA-loop order, then deliver grants."""
     client = coordinator.client
+    complete = coordinator.hass.loop.create_future()
     for did, device in list(getattr(coordinator, "devices", {}).items()):
         if str(device.get("series") or "").upper() != "BC1":
             coordinator.hass.loop.call_soon_threadsafe(coordinator._run_pool_start, client, did)
@@ -49,7 +50,10 @@ def _confirm_subscriptions(coordinator):
     def grant():
         for mid in list(getattr(coordinator, "_subscription_devices", {})):
             coordinator._on_subscribe(client, None, mid, [0] * 4, None)
+        # Run this barrier after the read callbacks queued by all the grants.
+        coordinator.hass.loop.call_soon_threadsafe(complete.set_result, None)
     coordinator.hass.loop.call_soon_threadsafe(grant)
+    return complete
 
 
 class Broker:
@@ -342,7 +346,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.co.device_available("123"))
             self.assertEqual(
                 [payload["d"] for _, payload in self.broker.messages],
-                [["online", "d1", "d2", "d3", "d4", "d5"], ["d1"]],
+                [["online", "d1", "d2", "d3", "d4", "d5"],
+                 ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"]],
             )
             self.assertEqual(self.co._state_query_retries, 0)
             self.assertIsNone(self.co._initial_state_timer)
@@ -2020,7 +2025,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             }
             self.co.effect_types = {series: "smartbulb"}
             self.co._on_connect(self.broker, None, None, 0, None)
-            _confirm_subscriptions(self.co)
+            async with asyncio.timeout(2):
+                await _confirm_subscriptions(self.co)
             await self.hass.async_block_till_done()
             queries = [
                 payload
@@ -2028,6 +2034,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 if topic.endswith("/get")
             ]
             self.assertEqual([query["d"] for query in queries], [
+                ["online", "d1", "d2", "d3", "d4", "d5"],
                 ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"],
             ])
 
@@ -2310,9 +2317,16 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         }
         self.co.api.secret = "fixture-secret"
         self.co._on_connect(self.broker, None, None, 0, None)
-        _confirm_subscriptions(self.co)
-        await asyncio.sleep(0)
-        self.assertEqual(len(self.broker.messages), 22)
+        async with asyncio.timeout(2):
+            await _confirm_subscriptions(self.co)
+        self.assertEqual(len(self.broker.messages), 33)
+        for did in self.co.devices:
+            self.assertEqual(
+                [payload["d"] for topic, payload in self.broker.messages
+                 if topic.startswith(f"le/{did}/prp/")],
+                [["online", "d1", "d2", "d3", "d4", "d5"],
+                 ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"]],
+            )
         self.assertEqual(len(self.broker.subscriptions), 45)
         self.assertIn("le/fixture-secret/act/app/exe", self.broker.subscriptions)
         self.assertTrue(all(t.endswith("/get") for t, _ in self.broker.messages))
