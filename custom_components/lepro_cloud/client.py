@@ -201,6 +201,19 @@ def _persistent_mac(account: str) -> str:
     return f"02:{digest[0:2]}:{digest[2:4]}:{digest[4:6]}:{digest[6:8]}:{digest[8:10]}"
 
 
+def _mqtt_tls_context(paths: Mapping[str, Path], password: str) -> ssl.SSLContext:
+    """Negotiate modern TLS using only the supplied CA and client identity."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
+    context.load_verify_locations(cafile=str(paths["root"]))
+    context.load_cert_chain(
+        certfile=str(paths["cert"]), keyfile=str(paths["key"]), password=password,
+    )
+    return context
+
+
 class LeproApi:
     """Minimal Lepro Cloud API client."""
 
@@ -1678,13 +1691,7 @@ class LeproCoordinator:
                 if not legacy_s1:
                     transport.connect_timeout = MQTT_CONNECT_TIMEOUT
                 setup_reason = "mqtt_tls_setup_failed"
-                transport.tls_set(
-                    ca_certs=str(paths["root"]), certfile=str(paths["cert"]),
-                    keyfile=str(paths["key"]), keyfile_password=certs["key_password"],
-                    # Keep the later TLS floor: Paho's legacy TLS_CLIENT context
-                    # permits obsolete protocol versions on some runtimes.
-                    tls_version=ssl.PROTOCOL_TLSv1_2,
-                )
+                transport.tls_set_context(_mqtt_tls_context(paths, certs["key_password"]))
                 setup_reason = "mqtt_connection_setup_failed"
                 transport.reconnect_delay_set(
                     min_delay=2 if legacy_s1 else MQTT_RECONNECT_MIN_DELAY,

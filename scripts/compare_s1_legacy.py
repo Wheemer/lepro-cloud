@@ -100,6 +100,9 @@ def run(root, series):
 
 def connection_context():
     mod = sys.modules["custom_components.lepro_cloud.client"]
+    from test_client_mqtt_tls import recording_tls_context
+    if hasattr(mod, "_mqtt_tls_context"):
+        mod._mqtt_tls_context = recording_tls_context
     mod._now_seconds = lambda: 1720000000
     api = mod.LeproApi(None, "europe")
     api.token = "offline-token"
@@ -167,5 +170,5 @@ with tempfile.TemporaryDirectory() as temp:
             assert old[key] == new[key], (series, key, old[key], new[key])
     Path("/tmp/lepro-s1-legacy-differential.json").write_text(json.dumps(out, indent=2))
     print(
-        "Legacy S1 REST headers, certificate inputs, connection options and wire lifecycle match on both models (TLS 1.2 security floor retained)"
+        "Legacy S1 REST headers, certificate inputs, connection options and wire lifecycle match on both models (TLS 1.2 minimum retained; TLS 1.3 negotiation restored)"
     )

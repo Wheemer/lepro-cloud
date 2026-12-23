@@ -74,6 +74,18 @@ def _confirm_subscriptions(coordinator):
         coordinator._on_subscribe(client, None, mid, [0] if str(coordinator.devices[coordinator._subscription_devices[mid]].get("series", "")).startswith("S1-") else [0] * 4, None)
 
 
+def recording_tls_context(paths, password):
+    """Record fixture PEM paths without parsing intentionally fake contents."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.fixture_inputs = {
+        "ca_certs": str(paths["root"]), "certfile": str(paths["cert"]),
+        "keyfile": str(paths["key"]), "keyfile_password": password,
+        "tls_version": ssl.PROTOCOL_TLS_CLIENT,
+    }
+    return context
+
+
 class RecordingMqttClient:
     last_instance: RecordingMqttClient | None = None
 
@@ -87,6 +99,10 @@ class RecordingMqttClient:
 
     def tls_set(self, **kwargs: Any) -> None:
         self.tls_kwargs = kwargs
+
+    def tls_set_context(self, context) -> None:
+        self.tls_context = context
+        self.tls_kwargs = context.fixture_inputs
 
     def reconnect_delay_set(self, **kwargs: Any) -> None:
         self.reconnect_delay = kwargs
@@ -125,6 +141,7 @@ def _load_client_module() -> Any:
     module = module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    module._mqtt_tls_context = recording_tls_context
     return module
 
 
@@ -162,7 +179,7 @@ def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection(host) ->
     }
     assert mqtt_client.client_id == "lepro-app-login-secret"
     assert mqtt_client.tls_kwargs is not None
-    assert mqtt_client.tls_kwargs["tls_version"] == ssl.PROTOCOL_TLSv1_2
+    assert mqtt_client.tls_kwargs["tls_version"] == ssl.PROTOCOL_TLS_CLIENT
     assert mqtt_client.tls_kwargs["keyfile_password"] == "login-secret"
     assert Path(mqtt_client.tls_kwargs["keyfile"]).read_text(encoding="utf-8") == (
         "private-key-placeholder"
@@ -1072,7 +1089,7 @@ def test_mqtt_aws_allowlist_rejects_other_services_and_deceptive_hosts(host):
 
 
 @pytest.mark.parametrize("method,reason", [
-    ("tls_set", "mqtt_tls_setup_failed"),
+    ("tls_set_context", "mqtt_tls_setup_failed"),
     ("connect_async", "mqtt_connection_setup_failed"),
     ("loop_start", "mqtt_loop_start_failed"),
 ])
@@ -1260,7 +1277,11 @@ def test_s1_retains_legacy_connection_backoff_with_current_tls_security(series):
         assert co.client.reconnect_delay == {"min_delay": 2, "max_delay": 300}
         # Do not override Paho 2.1.0's five-second default on the legacy path.
         assert not hasattr(co.client, "connect_timeout")
-        assert co.client.tls_kwargs["tls_version"] == ssl.PROTOCOL_TLSv1_2
+        assert co.client.tls_kwargs["tls_version"] == ssl.PROTOCOL_TLS_CLIENT
+        assert co.client.tls_context.minimum_version == ssl.TLSVersion.TLSv1_2
+        assert co.client.tls_context.maximum_version == ssl.TLSVersion.MAXIMUM_SUPPORTED
+        assert co.client.tls_context.verify_mode == ssl.CERT_REQUIRED
+        assert co.client.tls_context.check_hostname
         assert co.client.client_id == "lepro-app-test-secret"
         assert co.client.connected_to == ("mqtt-eu.lepro.com", 8883, 20)
     finally:

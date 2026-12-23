@@ -222,7 +222,7 @@ def test_mqtt_setup_failure_cleans_up_certificates_and_is_retryable(
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
             pass
 
-        def tls_set(self, **_kwargs: Any) -> None:
+        def tls_set_context(self, _context: Any) -> None:
             pass
 
         def reconnect_delay_set(self, **_kwargs: Any) -> None:
@@ -237,6 +237,8 @@ def test_mqtt_setup_failure_cleans_up_certificates_and_is_retryable(
         def disconnect(self) -> None:
             pass
 
+    from test_client_mqtt_tls import recording_tls_context
+    monkeypatch.setattr(client_module, "_mqtt_tls_context", recording_tls_context)
     monkeypatch.setattr(client_module.tempfile, "TemporaryDirectory", TempDirectory)
     monkeypatch.setattr(client_module.mqtt, "Client", FailingMqttClient)
     coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
