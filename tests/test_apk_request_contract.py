@@ -41,7 +41,7 @@ def test_pool_random_id_survives_kotlin_default_mask(series, monkeypatch):
     topic, message, qos = co.client.publishes[0]
     assert topic == "le/123/prp/get" and qos == 0
     assert json.loads(message)["id"] == 432109876
-    assert " " not in message
+    assert (" " in message) == series.startswith("S1-")
 
 
 @pytest.mark.parametrize("code", [401, 1001, 1002])
@@ -182,11 +182,17 @@ def test_four_reply_topics_share_one_subscribe_packet(series):
     co.devices = {"123": {"series": series, "type": 1}}
     co.client = RecordingMqttClient()
     co._subscribe_device(co.client, "123")
-    assert co.client.subscription_batches[0] == [
+    expected = [
         ("le/123/prp/rpt", 0), ("le/123/prp/setr", 0),
         ("le/123/prp/getr", 0), ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(co._pending_device_subscriptions["123"]) == 1
+    if series.startswith("S1-"):
+        assert all(isinstance(packet, str) for packet in co.client.subscription_batches)
+        assert co.client.subscriptions == [expected[0], expected[2], expected[1], expected[3]]
+        assert len(co._pending_device_subscriptions["123"]) == 4
+    else:
+        assert co.client.subscription_batches[0] == expected
+        assert len(co._pending_device_subscriptions["123"]) == 1
 
 
 def test_account_default_context_is_an_additional_candidate_not_a_replacement():
@@ -313,11 +319,13 @@ def test_fast_nonretained_reply_is_recovered_after_subscription_grant(series, po
         co.connected = True
         co._run_pool_start(co.client, "123")
         co._subscribe_device(co.client, "123")
-        assert len(co.client.publishes) == 1
+        assert len(co.client.publishes) == (0 if series.startswith("S1-") else 1)
         assert not co.device_available("123")
         co.client.granted = True
-        mid = next(iter(co._subscription_devices))
-        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        for mid in list(co._subscription_devices):
+            did = co._subscription_devices[mid]
+            codes = [0] if co.devices[did]["series"].startswith("S1-") else [0] * 4
+            co._on_subscribe(co.client, None, mid, codes, None)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert received, "No normal read follows the reply subscription grant"
@@ -339,12 +347,14 @@ def test_post_subscription_read_respects_lifecycle_and_freshness(transition):
     async def run():
         client = _load_client_module()
         co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
-        co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1}}
+        co.devices = {"123": {"did": "123", "series": "E1-60", "type": 1}}
         co.client = RecordingMqttClient()
         co.connected = True
         co._subscribe_device(co.client, "123")
-        mid = next(iter(co._subscription_devices))
-        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        for mid in list(co._subscription_devices):
+            did = co._subscription_devices[mid]
+            codes = [0] if co.devices[did]["series"].startswith("S1-") else [0] * 4
+            co._on_subscribe(co.client, None, mid, codes, None)
         if transition == "stopped":
             co._stopping = True
         elif transition == "disconnected":
@@ -380,7 +390,7 @@ def test_optional_diagnostic_subscription_cannot_break_required_startup(failure,
         call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
     )
     co = client.LeproCoordinator(types.SimpleNamespace(loop=loop), None, api=types.SimpleNamespace())
-    co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1}}
+    co.devices = {"123": {"did": "123", "series": "E1-60", "type": 1}}
 
     class Broker(RecordingMqttClient):
         def subscribe(self, topic, qos=0):
@@ -431,12 +441,18 @@ def test_device_page_state_read_runs_after_reply_routes_exist(series, power_alre
         if power_already_fresh:
             co._apply_report("123", {"d1": 1, "online": 1})
         co.client.granted = True
-        mid = next(iter(co._subscription_devices))
-        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        for mid in list(co._subscription_devices):
+            did = co._subscription_devices[mid]
+            codes = [0] if co.devices[did]["series"].startswith("S1-") else [0] * 4
+            co._on_subscribe(co.client, None, mid, codes, None)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        assert co.states.get("123", {}).get("d52") == 500
-        assert co.states["123"]["d53"] == 30
+        if series.startswith("S1-"):
+            assert not co.states.get("123", {}).get("d52")
+            assert all("d50" not in json.loads(payload)["d"] for topic, payload, _ in co.client.publishes if topic.endswith("/dsr/app/get"))
+        else:
+            assert co.states.get("123", {}).get("d52") == 500
+            assert co.states["123"]["d53"] == 30
         co._cancel_pool_connect_timers()
 
     asyncio.run(run())
@@ -500,7 +516,7 @@ def test_failed_post_grant_state_publish_stops_followup_page_reads(failure, capl
     async def run():
         client = _load_client_module()
         co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
-        co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1, "control": 3}}
+        co.devices = {"123": {"did": "123", "series": "E1-60", "type": 1, "control": 3}}
 
         class Broker(RecordingMqttClient):
             def publish(self, topic, payload, qos=0):
@@ -514,8 +530,10 @@ def test_failed_post_grant_state_publish_stops_followup_page_reads(failure, capl
         co.client = Broker()
         co.connected = True
         co._subscribe_device(co.client, "123")
-        mid = next(iter(co._subscription_devices))
-        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        for mid in list(co._subscription_devices):
+            did = co._subscription_devices[mid]
+            codes = [0] if co.devices[did]["series"].startswith("S1-") else [0] * 4
+            co._on_subscribe(co.client, None, mid, codes, None)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert len(co.client.publishes) == 1
@@ -541,8 +559,10 @@ def test_subscribed_s1_startup_reply_matrix(series, suffix, case):
         co.client = RecordingMqttClient()
         co.connected = True
         co._subscribe_device(co.client, "123")
-        mid = next(iter(co._subscription_devices))
-        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        for mid in list(co._subscription_devices):
+            did = co._subscription_devices[mid]
+            codes = [0] if co.devices[did]["series"].startswith("S1-") else [0] * 4
+            co._on_subscribe(co.client, None, mid, codes, None)
         await asyncio.sleep(0)
         bodies = {
             "off": {"d": {"d1": 0}},

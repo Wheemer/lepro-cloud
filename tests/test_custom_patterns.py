@@ -1233,18 +1233,18 @@ def test_s1_startup_and_capture_are_separate_and_capture_stops_on_disconnect(ser
     sent = []
     old = co.client = types.SimpleNamespace(publish=lambda *a, **kw: sent.append(a))
     co._publish_state_query(old, "123")
-    assert [topic for topic, _ in sent] == ["le/123/prp/get"]
+    assert [topic for topic, _ in sent] == ["le/123/prp/get", "le/123/prp/get"]
     request = json.loads(sent[0][1])
     assert 0 <= request["id"] < 1_000_000_000
     assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-    assert " " not in sent[0][1]
+    assert sent[0][1] == json.dumps(request)
     assert not handles and not co._s1_read_timers
     assert co.request_capture_state("123") is not None
-    assert len(sent) == 2 and sent[-1][0] == "le/123/prp/dsr/app/get"
+    assert len(sent) == 3 and sent[-1][0] == "le/123/prp/dsr/app/get"
     assert not handles
     co._set_transport_state(old, False)
     assert not co._s1_read_timers
-    assert len(sent) == 2
+    assert len(sent) == 3
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])

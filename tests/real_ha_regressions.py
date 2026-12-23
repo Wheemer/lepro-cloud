@@ -49,7 +49,9 @@ def _confirm_subscriptions(coordinator):
 
     def grant():
         for mid in list(getattr(coordinator, "_subscription_devices", {})):
-            coordinator._on_subscribe(client, None, mid, [0] * 4, None)
+            did = coordinator._subscription_devices[mid]
+            codes = [0] if str(coordinator.devices[did].get("series") or "").startswith("S1-") else [0] * 4
+            coordinator._on_subscribe(client, None, mid, codes, None)
         # Run this barrier after the read callbacks queued by all the grants.
         coordinator.hass.loop.call_soon_threadsafe(complete.set_result, None)
     coordinator.hass.loop.call_soon_threadsafe(grant)
