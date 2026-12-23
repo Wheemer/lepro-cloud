@@ -526,3 +526,49 @@ def test_failed_post_grant_state_publish_stops_followup_page_reads(failure, capl
         co._cancel_pool_connect_timers()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("suffix", ["getr", "rpt", "dsr/app/getr"])
+@pytest.mark.parametrize("case", ["off", "on", "length", "offline", "bad_power", "bad_online", "bad_envelope"])
+def test_subscribed_s1_startup_reply_matrix(series, suffix, case):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {"123": {"did": "123", "series": series, "type": 1, "control": 3}}
+        co.client = RecordingMqttClient()
+        co.connected = True
+        co._subscribe_device(co.client, "123")
+        mid = next(iter(co._subscription_devices))
+        co._on_subscribe(co.client, None, mid, [0] * 4, None)
+        await asyncio.sleep(0)
+        bodies = {
+            "off": {"d": {"d1": 0}},
+            "on": {"d": {"d1": 1}},
+            "length": {"d": {"d53": 30}},
+            "offline": {"d": {"online": 0, "d1": 1}},
+            "bad_power": {"d": {"d1": "invalid"}},
+            "bad_online": {"d": {"online": "invalid", "d1": 1}},
+            "bad_envelope": [],
+        }
+        co._on_message(co.client, None, types.SimpleNamespace(
+            topic=f"le/123/prp/{suffix}",
+            payload=json.dumps(bodies[case]).encode(),
+        ))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert co.device_available("123") == (case in {"off", "on"})
+        if case in {"off", "on"}:
+            assert co.states["123"]["d1"] == int(case == "on")
+        elif case == "length":
+            assert co.states["123"] == {"d53": 30}
+        elif case == "offline":
+            assert co.states["123"]["online"] == 0
+        else:
+            assert not co.states.get("123")
+        assert all(topic.endswith("/get") for topic, _, _ in co.client.publishes)
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())

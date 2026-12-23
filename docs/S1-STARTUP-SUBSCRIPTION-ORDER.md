@@ -236,3 +236,23 @@ not model Lepro broker authorization or actual S1 firmware. Consequently these
 results support the transport correction but cannot guarantee Jonathan's
 physical-device recovery. No account/device/live HA access, public reply, push
 or release occurred. The task broker and TLS proxy were removed.
+
+## Reply-path review without additional implementation changes
+
+Another review checked the startup diff, subscription/error callbacks,
+disconnect/stop guards, report validation and offline handling against the
+existing APK evidence and working-tag comparison. No additional integration
+defect was demonstrated in this pass.
+
+42 integrated reply-path cases were added for S1-5 and S1-30 across ordinary
+getr, rpt and search getr. They verify actual On/Off replies, length-only
+reports, explicit offline status, invalid power, invalid online and malformed
+envelopes. Length-only and malformed replies cannot create availability;
+explicit offline status remains unavailable. None of these cases sends a SET.
+
+All 924 unit tests pass and Ruff is clean. The client source SHA256 still
+matches the recorded strict three-version mutual-TLS comparison, so its
+positive-path result has not been attributed to changed production code.
+No fresh physical-device evidence was obtained, and recovery on Jonathan's
+strips remains unconfirmed. Only tests and this audit note changed; nothing
+was pushed, posted or published and live HA was untouched.
