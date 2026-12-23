@@ -1,0 +1,356 @@
+{
+  "S1-5": {
+    "subscriptions": [
+      [
+        "le/123/prp/rpt",
+        0
+      ],
+      [
+        "le/123/prp/getr",
+        0
+      ],
+      [
+        "le/123/prp/setr",
+        0
+      ],
+      [
+        "le/123/prp/dsr/app/getr",
+        0
+      ],
+      [
+        "le/test-account/act/app/exe",
+        0
+      ]
+    ],
+    "before_grants": {
+      "packets": [],
+      "timers": [
+        20
+      ]
+    },
+    "startup": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "retry_20": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": [
+        20
+      ]
+    },
+    "retry_40": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "ack": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "timeout": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "unavailable_maintenance": {
+      "packets": [
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "search_reply": {
+      "state": {
+        "d1": 0
+      },
+      "available": true
+    },
+    "command": {
+      "packets": [
+        [
+          "le/123/prp/set",
+          "{\"id\":123456,\"d\":{\"d1\":1}}",
+          0
+        ]
+      ],
+      "timers": [
+        10
+      ]
+    },
+    "reconnect": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": [
+        20
+      ]
+    }
+  },
+  "S1-30": {
+    "subscriptions": [
+      [
+        "le/123/prp/rpt",
+        0
+      ],
+      [
+        "le/123/prp/getr",
+        0
+      ],
+      [
+        "le/123/prp/setr",
+        0
+      ],
+      [
+        "le/123/prp/dsr/app/getr",
+        0
+      ],
+      [
+        "le/test-account/act/app/exe",
+        0
+      ]
+    ],
+    "before_grants": {
+      "packets": [],
+      "timers": [
+        20
+      ]
+    },
+    "startup": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "retry_20": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": [
+        20
+      ]
+    },
+    "retry_40": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "ack": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "timeout": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "unavailable_maintenance": {
+      "packets": [
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": []
+    },
+    "search_reply": {
+      "state": {
+        "d1": 0
+      },
+      "available": true
+    },
+    "command": {
+      "packets": [
+        [
+          "le/123/prp/set",
+          "{\"id\":123456,\"d\":{\"d1\":1}}",
+          0
+        ]
+      ],
+      "timers": [
+        10
+      ]
+    },
+    "reconnect": {
+      "packets": [
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"online\", \"d1\", \"d2\", \"d3\", \"d4\", \"d5\", \"d50\", \"d52\"]}",
+          0
+        ],
+        [
+          "le/123/prp/get",
+          "{\"id\": 123456, \"d\": [\"d53\"]}",
+          0
+        ],
+        [
+          "le/123/prp/dsr/app/get",
+          "{\"d\":[\"d1\"]}",
+          0
+        ]
+      ],
+      "timers": [
+        20
+      ]
+    }
+  }
+}

@@ -1229,17 +1229,26 @@ class LeproCoordinator:
         self._notify_all()
 
     def _probe_unavailable_lights(self) -> None:
-        """Keep the device-tested BC1 compatibility recovery separate from APK reads.
-
-        The APK has no five-minute quiet-device poll. Do not synthesize one
-        for other families. BC1's additional power reads are the explicitly
-        retained compatibility behavior verified in issue #99, not APK parity.
-        """
+        """Maintain legacy S1 and device-tested BC1 recovery independently."""
         if self.client is None or not self.connected or self._stopping:
             return
+        if not hasattr(self, "_last_health_query_at"):
+            self._last_health_query_at = {}
         for did, device in self.devices.items():
             if did in getattr(self, "_pending_device_subscriptions", {}):
                 continue
+            if product_series(device).startswith("S1-"):
+                if not self.device_available(did):
+                    self._probe_online(did)
+                    continue
+                last_report = getattr(self, "_last_report_at", {}).get(did)
+                last_query = self._last_health_query_at.get(did)
+                now = time.monotonic()
+                if last_report is not None and now - last_report >= 300 and (
+                    last_query is None or now - last_query >= 300
+                ):
+                    self._last_health_query_at[did] = now
+                    self._query_device(did)
             if product_series(device) == "BC1" and (
                 not self.device_available(did) or "d1" not in self.states.get(did, {})
             ):
@@ -1661,20 +1670,28 @@ class LeproCoordinator:
                     client_id=f"lepro-app-{self.api.secret}",
                     clean_session=True,
                 )
-            client.connect_timeout = MQTT_CONNECT_TIMEOUT
-            setup_reason = "mqtt_tls_setup_failed"
-            client.tls_set(
-                ca_certs=str(paths["root"]),
-                certfile=str(paths["cert"]),
-                keyfile=str(paths["key"]),
-                keyfile_password=certs["key_password"],
-                tls_version=ssl.PROTOCOL_TLSv1_2,
-            )
-            setup_reason = "mqtt_connection_setup_failed"
-            client.reconnect_delay_set(
-                min_delay=MQTT_RECONNECT_MIN_DELAY,
-                max_delay=MQTT_RECONNECT_MAX_DELAY,
-            )
+            transports = client.clients if isinstance(client, MqttDevicePool) else [client]
+            device_groups = list(devices.values())
+            for index, transport in enumerate(transports):
+                legacy_s1 = any(
+                    product_series(device).startswith("S1-")
+                    for device in device_groups[index * DEVICES_PER_CONNECTION:(index + 1) * DEVICES_PER_CONNECTION]
+                )
+                if not legacy_s1:
+                    transport.connect_timeout = MQTT_CONNECT_TIMEOUT
+                setup_reason = "mqtt_tls_setup_failed"
+                transport.tls_set(
+                    ca_certs=str(paths["root"]), certfile=str(paths["cert"]),
+                    keyfile=str(paths["key"]), keyfile_password=certs["key_password"],
+                    # Keep the later TLS floor: Paho's legacy TLS_CLIENT context
+                    # permits obsolete protocol versions on some runtimes.
+                    tls_version=ssl.PROTOCOL_TLSv1_2,
+                )
+                setup_reason = "mqtt_connection_setup_failed"
+                transport.reconnect_delay_set(
+                    min_delay=2 if legacy_s1 else MQTT_RECONNECT_MIN_DELAY,
+                    max_delay=300 if legacy_s1 else MQTT_RECONNECT_MAX_DELAY,
+                )
             client.on_connect = _mqtt_callback(self._on_connect)
             client.on_connect_fail = _mqtt_callback(self._on_connect_fail)
             client.on_disconnect = _mqtt_callback(self._on_disconnect)
@@ -1758,15 +1775,15 @@ class LeproCoordinator:
             self._mqtt_read_mids = {}
             self._mqtt_early_sends = set()
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
-        # The APK connection-pool timing is common to product families.
-        # BC1 retains its device-tested subscription-first compatibility path.
+        # S1 preserves the complete working v0.2.11-2 communication path.
+        # BC1 retains its separately device-tested compatibility path.
         with self.__dict__.setdefault("_subscription_lock", threading.RLock()):
             self._subscriptions_failed = False
             self._subscription_devices = {}
             self._pending_device_subscriptions = {}
             self._diagnostic_subscription_mids = set()
             for did, device in self.devices.items():
-                if product_series(device) != "BC1":
+                if product_series(device) != "BC1" and not product_series(device).startswith("S1-"):
                     # APK completeConnection calls subscribe(), which delays 200 ms,
                     # then waits 100 ms and publishes searchStatus.
                     self.hass.loop.call_soon_threadsafe(
@@ -1825,6 +1842,19 @@ class LeproCoordinator:
         ):
             return
         self._pending_device_subscriptions[did] = set()
+        if product_series(self.devices[did]).startswith("S1-"):
+            # Preserve the complete v0.2.11-2 S1 subscription sequence. Each
+            # packet has its own grant; no read is sent before the last grant.
+            for topic in (f"le/{did}/prp/rpt", f"le/{did}/prp/getr",
+                          f"le/{did}/prp/setr", f"le/{did}/prp/dsr/app/getr"):
+                result = client.subscribe(topic, qos=0)
+                self._check_subscription(result, did=did, kind="reply_topics")
+                if getattr(self, "_subscriptions_failed", False):
+                    return
+                if result is not None and result[0] == mqtt.MQTT_ERR_SUCCESS:
+                    self._subscription_devices[result[1]] = did
+                    self._pending_device_subscriptions[did].add(result[1])
+            return
         # MqttConnectionPool.subscribe submits one array of four topics.
         # Paho returns one packet ID and one reason code for each topic.
         result = client.subscribe([(topic, 0) for topic in subscription_topics(did)])
@@ -1908,7 +1938,7 @@ class LeproCoordinator:
             return
         did = getattr(self, "_subscription_devices", {}).pop(mid, None)
         if (not reason_codes
-            or (did is not None and len(reason_codes) != len(subscription_topics(did)))
+            or (did is not None and len(reason_codes) != (1 if product_series(self.devices[did]).startswith("S1-") else len(subscription_topics(did))))
             or any(_reason_failed(code) for code in reason_codes)):
 
             self._subscriptions_failed = True
@@ -1928,7 +1958,7 @@ class LeproCoordinator:
                 pending.discard(mid)
                 if not pending:
                     self._pending_device_subscriptions.pop(did, None)
-                    if product_series(self.devices[did]) == "BC1":
+                    if product_series(self.devices[did]) == "BC1" or product_series(self.devices[did]).startswith("S1-"):
                         # on_connect queues transport=True on the HA loop.
                         # Keep compatibility probes behind that state change,
                         # even when SUBACK arrives before the HA loop runs.
@@ -1967,13 +1997,15 @@ class LeproCoordinator:
             handle.cancel()
         if self._stopping or client is not self.client or did not in self.devices:
             return
+        if product_series(self.devices[did]).startswith("S1-"):
+            return
         self._start_device_reads(client, did, allow_before_subscribe=True)
 
     def _start_device_reads(
         self, client: mqtt.Client, did: str, *, allow_before_subscribe: bool = False
     ) -> bool:
         """Send the connection-pool state read at its scheduled point."""
-        if (self._stopping or client is not self.client or did not in self.devices
+        if (self._stopping or client is not self.client or not self.connected or did not in self.devices
             or getattr(self, "_subscriptions_failed", False)):
             return False
         if not self._publish_state_query(
@@ -1984,7 +2016,7 @@ class LeproCoordinator:
             )
             self._request_refresh()
             return False
-        elif is_light(self.devices[did]) and product_series(self.devices[did]) == "BC1":
+        elif is_light(self.devices[did]) and (product_series(self.devices[did]) == "BC1" or product_series(self.devices[did]).startswith("S1-")):
             self._probe_online(did)
         return True
 
@@ -2129,10 +2161,9 @@ class LeproCoordinator:
             return
         self._initial_state_timer = None
         pending = getattr(self, "_pending_device_subscriptions", {})
-        # APK S1 reads do not wait for SUBACK, and the pool has no 20-second
-        # grant timeout. A missing S1 grant must not tear down the session.
+        # S1's working legacy path and BC1 require confirmed reply routes.
         if any(
-            product_series(self.devices.get(did, {})) == "BC1"
+            (product_series(self.devices.get(did, {})) == "BC1" or product_series(self.devices.get(did, {})).startswith("S1-"))
             for did in pending
         ):
             self._subscriptions_failed = True
@@ -2150,7 +2181,7 @@ class LeproCoordinator:
         retryable = {
             did
             for did in missing
-            if product_series(self.devices[did]) == "BC1"
+            if product_series(self.devices[did]) == "BC1" or product_series(self.devices[did]).startswith("S1-")
         }
         if not retryable:
             return
@@ -2162,7 +2193,7 @@ class LeproCoordinator:
             self._query_device(did)
             device = self.devices[did]
             series = product_series(device)
-            if is_light(device) and series == "BC1":
+            if is_light(device) and (series == "BC1" or series.startswith("S1-")):
                 self._probe_online(did)
         if attempt < 2:
             self._initial_state_timer = self.hass.loop.call_later(
@@ -2361,8 +2392,10 @@ class LeproCoordinator:
                 if not tv_snapshot:
                     clean = infer_report(
                         clean,
-                        get_response=topic_kind == "getr"
-                        and did.isascii() and did.isdigit()
+                        get_response=(topic_kind == "getr" or (
+                            product_series(self.devices[did]).startswith("S1-")
+                            and topic_kind == "dsr/app/getr"
+                        )) and did.isascii() and did.isdigit()
                         and clean.keys() != {"d53"},
                     )
                 if filtered:
@@ -2484,6 +2517,9 @@ class LeproCoordinator:
                 device_index(getattr(self, "devices", {}), did),
             )
 
+        if product_series(getattr(self, "devices", {}).get(did, {})).startswith("S1-"):
+            self._query_device(did)
+
     def _state_query_datapoints(self, device: Mapping[str, Any]) -> tuple[str, ...]:
         """Use only MqttConnectionPool.publish's list for this product.
 
@@ -2491,6 +2527,26 @@ class LeproCoordinator:
         be appended to the connection-pool request based on an effect catalogue.
         """
         return state_datapoints_for_series(product_series(device))
+
+    def _publish_s1_length_query(self, client: mqtt.Client, did: str) -> None:
+        """Use the separate, identified length GET from v0.2.11-2."""
+        if did in getattr(self, "_pending_device_subscriptions", {}):
+            return
+        try:
+            result = self._publish_device(
+                client, did, topic_get(did), json.dumps(make_get_payload(("d53",))), qos=0
+            )
+        except Exception as err:  # noqa: BLE001 - never log library secrets
+            log_failure(_LOGGER, logging.DEBUG, "Lepro optional state query failed", err,
+                        device=device_index(self.devices, did))
+            return
+        if result is None or result.rc == mqtt.MQTT_ERR_SUCCESS:
+            self._log_read_publish(did, "optional_state", result)
+        else:
+            _LOGGER.debug(
+                "Lepro optional state query rejected: device=%s code=%s",
+                device_index(self.devices, did), safe_code(result.rc),
+            )
 
     def _publish_state_query(
         self,
@@ -2509,7 +2565,8 @@ class LeproCoordinator:
             datapoints = self._state_query_datapoints(self.devices[did])
             payload = make_get_payload(datapoints)
             result = self._publish_device(
-                client, did, topic_get(did), _mqtt_payload(payload), qos=0
+                client, did, topic_get(did),
+                json.dumps(payload) if product_series(self.devices[did]).startswith("S1-") else _mqtt_payload(payload), qos=0
             )
         except Exception as err:  # noqa: BLE001 - never expose broker/library exception text
             log_failure(
@@ -2528,6 +2585,8 @@ class LeproCoordinator:
             )
             return False
         self._log_read_publish(did, "state", result)
+        if product_series(self.devices[did]).startswith("S1-"):
+            self._publish_s1_length_query(client, did)
         _LOGGER.debug(
             "Lepro state query queued: device=%s datapoints=%s",
             device_index(self.devices, did),
@@ -2620,9 +2679,9 @@ class LeproCoordinator:
             )
             did = pending[0]
             device = self.devices.get(did)
-            # The APK does not start pool status reads after a command timeout.
-            # Retain only the device-tested BC1 compatibility recovery (#99).
-            if not device or product_series(device) != "BC1":
+            # Preserve legacy S1 command recovery and the separately verified
+            # BC1 recovery without adding reads to other product families.
+            if not device or (product_series(device) != "BC1" and not product_series(device).startswith("S1-")):
                 return
             self._query_device(did)
             if (
@@ -2644,7 +2703,7 @@ class LeproCoordinator:
         """Use the APK searchDevice read for dual-mode lights and offline status."""
         if did in getattr(
             self, "_pending_device_subscriptions", {}
-        ) and product_series(self.devices.get(did, {})) == "BC1":
+        ) and (product_series(self.devices.get(did, {})) == "BC1" or product_series(self.devices.get(did, {})).startswith("S1-")):
             return
         if not self.client or not self.connected or did not in self.devices:
             return
@@ -2656,7 +2715,7 @@ class LeproCoordinator:
         """Use the APK's power probe and BC1's full recovery request."""
         if did in getattr(
             self, "_pending_device_subscriptions", {}
-        ) and product_series(self.devices.get(did, {})) == "BC1":
+        ) and (product_series(self.devices.get(did, {})) == "BC1" or product_series(self.devices.get(did, {})).startswith("S1-")):
             return
         self._publish_online_probe(did, ["d1"])
         series = product_series(self.devices.get(did, {}))
@@ -2757,6 +2816,7 @@ class LeproCoordinator:
         # when a status reply on rpt, setr, or dsr/app/getr has online==0.
         if (
             topic_kind in {"rpt", "setr", "dsr/app/getr"}
+            and not product_series(self.devices.get(did, {})).startswith("S1-")
             and str(state.get(DP_ONLINE, "")) == "0"
             and is_light(self.devices.get(did, {}))
         ):
