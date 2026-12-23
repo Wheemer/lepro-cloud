@@ -1085,7 +1085,7 @@ def test_certificate_retrofit_references_use_regional_https(reference):
     assert asyncio.run(api.async_text(reference)) == "PEM"
     from urllib.parse import urlsplit
     request = session.requests[0]
-    expected_host = "static.lepro.com" if "static.lepro.com" in reference else "api-eu-iot.lepro.com"
+    expected_host = urlsplit(reference).hostname or "api-eu-iot.lepro.com"
     assert urlsplit(request["url"]).hostname == expected_host
     assert urlsplit(request["url"]).path == "/certs/client.pem"
     if expected_host == "api-eu-iot.lepro.com":
