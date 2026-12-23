@@ -20,7 +20,7 @@ Restored for S1:
 - Legacy status inference for S1 replies on both `getr` and `dsr/app/getr`.
   A length-only reply still does not establish power or availability. Remove
   the later automatic full-page search after an S1 offline report.
-- Default Paho connection timeout (five seconds with pinned Paho 2.1.0) and
+- Default Paho connection timeout (five seconds with tested Paho 2.1.0) and
   reconnect backoff of 2–300 seconds on a connection carrying S1 devices.
   Mixed devices on the same connection share those connection-level settings;
   other connections retain the existing 10-second timeout and 1–30 backoff.
