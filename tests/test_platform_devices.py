@@ -1112,4 +1112,5 @@ def test_malformed_scene_datapoint_cannot_hide_valid_s1_favorites_or_break_get()
         "d5",
         "d50",
         "d52",
+        "d53",
     )

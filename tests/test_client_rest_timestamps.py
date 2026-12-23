@@ -1104,3 +1104,14 @@ def test_relative_certificate_reference_cannot_bypass_host_or_fragment_checks(re
     with pytest.raises(module.LeproApiError):
         asyncio.run(api.async_text(reference))
     assert session.requests == []
+
+
+def test_public_product_configuration_preserves_anonymous_working_request():
+    module = _load_client_module()
+    session = RecordingSession([FakeResponse([{"series": "S1-30", "colorPicker": "diy2", "effect": "striplight"}])])
+    api = _api(module, session)
+    api.token = "private-account-token"
+    result = asyncio.run(api.async_product_configs())
+    assert result[0]["series"] == "S1-30"
+    assert session.requests[0]["url"] == "https://api-eu-iot.lepro.com/pub/resources/config.series.json"
+    assert session.requests[0]["headers"] == {}

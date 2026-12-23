@@ -551,6 +551,7 @@ def test_s1_search_status_ignores_scene_datapoints() -> None:
         "d5",
         "d50",
         "d52",
+        "d53",
     )
 
 
@@ -1391,3 +1392,17 @@ def test_obsolete_client_connect_failure_cannot_clear_live_s1_session():
     for mid in list(co._subscription_devices):
         co._on_subscribe(co.client, None, mid, [0], None)
     assert len(co.client.publishes) == 3
+
+
+def test_s1_runtime_query_logs_family_and_optional_names_without_values(caplog):
+    module = _load_client_module()
+    caplog.set_level(logging.DEBUG, logger=module._LOGGER.name)
+    co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.devices = {"private-device-id": {"series": "S1-30", "type": 1}}
+    co.effect_types = {"S1-30": "smartbulb"}
+    co.client = RecordingMqttClient()
+    assert co._publish_state_query(co.client, "private-device-id")
+    assert "effect_family=smartbulb optional_datapoints=['d53', 'd6']" in caplog.text
+    assert "private-device-id" not in caplog.text
+    normal = next(record for record in caplog.records if record.getMessage().startswith("Lepro state query queued:"))
+    assert "d53" not in normal.getMessage() and "d6" not in normal.getMessage()

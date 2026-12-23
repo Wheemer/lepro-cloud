@@ -13,7 +13,7 @@ from test_client_mqtt_tls import RecordingMqttClient, _install_client_import_stu
 _install_client_import_stubs()
 
 
-def run(root, series):
+def run(root, series, profile="default"):
     for name in list(sys.modules):
         if name.startswith("custom_components.lepro_cloud."):
             del sys.modules[name]
@@ -46,6 +46,12 @@ def run(root, series):
         api=types.SimpleNamespace(secret="test-account"),
     )
     co.devices = {"123": {"did": "123", "series": series, "type": 1, "control": 3}}
+    if profile == "smartbulb_family":
+        co.effect_types = {series: "smartbulb"}
+    elif profile == "d6_favourite":
+        co.devices["123"]["scenes"] = [
+            {"striplight": {"dp": "d6", "res": "00000000000000000000000000000000"}}
+        ]
 
     class Wire(RecordingMqttClient):
         def publish(self, *args, **kwargs):
@@ -101,6 +107,7 @@ def run(root, series):
 def connection_context():
     mod = sys.modules["custom_components.lepro_cloud.client"]
     from test_client_mqtt_tls import recording_tls_context
+
     if hasattr(mod, "_mqtt_tls_context"):
         mod._mqtt_tls_context = recording_tls_context
     mod._now_seconds = lambda: 1720000000
@@ -168,6 +175,15 @@ with tempfile.TemporaryDirectory() as temp:
         out[series] = {"working": old, "restored": new}
         for key in old:
             assert old[key] == new[key], (series, key, old[key], new[key])
+        for profile in ("smartbulb_family", "d6_favourite"):
+            old_runtime = run(root / "custom_components/lepro_cloud", series, profile)
+            new_runtime = run(repo / "custom_components/lepro_cloud", series, profile)
+            assert old_runtime == new_runtime, (series, profile)
+            out[series + "/" + profile] = {
+                "working": old_runtime,
+                "restored": new_runtime,
+            }
+
     Path("/tmp/lepro-s1-legacy-differential.json").write_text(json.dumps(out, indent=2))
     print(
         "Legacy S1 REST headers, certificate inputs, connection options and wire lifecycle match on both models (TLS 1.2 minimum retained; TLS 1.3 negotiation restored)"

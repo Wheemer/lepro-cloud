@@ -18,7 +18,11 @@ def test_pool_queries_match_apk_branch_table_not_palette_capabilities(series):
     client = _load_client_module()
     co = client.LeproCoordinator.__new__(client.LeproCoordinator)
     device = {"series": series, "_color_picker": "diyMusic", "scenes": [{"d5": {"dp": "d6", "res": "fixture"}}]}
-    assert list(co._state_query_datapoints(device)) == QUERY_CASES.get(series, EVIDENCE["default"])
+    expected = QUERY_CASES.get(series, EVIDENCE["default"])
+    if series.startswith("S1-"):
+        # Coordinator compatibility adds length; publishing separates it.
+        expected = list(dict.fromkeys([*expected, "d53"]))
+    assert list(co._state_query_datapoints(device)) == expected
 
 
 def test_every_shipped_catalog_product_has_an_apk_pool_query():

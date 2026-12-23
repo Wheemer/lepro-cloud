@@ -1,0 +1,26 @@
+{
+  "default": {
+    "rest_requests": 10,
+    "mqtt_requests": 6,
+    "availability": {
+      "123": true,
+      "124": true
+    }
+  },
+  "smartbulb_family": {
+    "rest_requests": 10,
+    "mqtt_requests": 8,
+    "availability": {
+      "123": true,
+      "124": true
+    }
+  },
+  "d6_favourite": {
+    "rest_requests": 10,
+    "mqtt_requests": 8,
+    "availability": {
+      "123": true,
+      "124": true
+    }
+  }
+}
