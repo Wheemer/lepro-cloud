@@ -24,6 +24,7 @@ from aiohttp import ClientError
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from . import legacy_s1_queries
 from .catalog import PRODUCT_CONFIGS
 from .const import (
     APP_NAME,
@@ -717,7 +718,7 @@ class LeproApi:
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 response = await self._session.get(
-                    url, headers=self._headers(), allow_redirects=False
+                    url, headers={}, allow_redirects=False
                 )
                 payload = await response.json(content_type=None)
         except (ClientError, OSError, TimeoutError, ValueError):
@@ -2538,20 +2539,18 @@ class LeproCoordinator:
             self._query_device(did)
 
     def _state_query_datapoints(self, device: Mapping[str, Any]) -> tuple[str, ...]:
-        """Use only MqttConnectionPool.publish's list for this product.
-
-        Palette/screen requests are separate operations; their fields must not
-        be appended to the connection-pool request based on an effect catalogue.
-        """
+        """Use original working S1 construction; keep other pool policies."""
+        if product_series(device).startswith("S1-"):
+            return legacy_s1_queries._state_query_datapoints(self, device)
         return state_datapoints_for_series(product_series(device))
 
-    def _publish_s1_length_query(self, client: mqtt.Client, did: str) -> None:
-        """Use the separate, identified length GET from v0.2.11-2."""
+    def _publish_optional_state_query(self, client: mqtt.Client, did: str, datapoint: str) -> None:
+        """Preserve the working release's separate optional state GETs."""
         if did in getattr(self, "_pending_device_subscriptions", {}):
             return
         try:
             result = self._publish_device(
-                client, did, topic_get(did), json.dumps(make_get_payload(("d53",))), qos=0
+                client, did, topic_get(did), json.dumps(make_get_payload((datapoint,))), qos=0
             )
         except Exception as err:  # noqa: BLE001 - never log library secrets
             log_failure(_LOGGER, logging.DEBUG, "Lepro optional state query failed", err,
@@ -2573,6 +2572,17 @@ class LeproCoordinator:
         allow_before_subscribe: bool = False,
     ) -> bool:
         """Expose queue failure without logging topics or an external traceback."""
+        if product_series(self.devices[did]).startswith("S1-"):
+            datapoints = self._state_query_datapoints(self.devices[did])
+            family = effect_family(self.devices[did], getattr(self, "effect_types", {}))
+            _LOGGER.debug(
+                "Lepro S1 query context: device=%s effect_family=%s optional_datapoints=%s",
+                device_index(self.devices, did),
+                family if family in EFFECT_FAMILIES else None,
+                state_fields(dp for dp in datapoints if dp in {"d6", "d53"}),
+            )
+            return legacy_s1_queries._publish_state_query(self, client, did)
+
         if (
             not allow_before_subscribe
             and did in getattr(self, "_pending_device_subscriptions", {})
@@ -2583,7 +2593,7 @@ class LeproCoordinator:
             payload = make_get_payload(datapoints)
             result = self._publish_device(
                 client, did, topic_get(did),
-                json.dumps(payload) if product_series(self.devices[did]).startswith("S1-") else _mqtt_payload(payload), qos=0
+                _mqtt_payload(payload), qos=0
             )
         except Exception as err:  # noqa: BLE001 - never expose broker/library exception text
             log_failure(
@@ -2602,8 +2612,6 @@ class LeproCoordinator:
             )
             return False
         self._log_read_publish(did, "state", result)
-        if product_series(self.devices[did]).startswith("S1-"):
-            self._publish_s1_length_query(client, did)
         _LOGGER.debug(
             "Lepro state query queued: device=%s datapoints=%s",
             device_index(self.devices, did),

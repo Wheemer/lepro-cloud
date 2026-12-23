@@ -10,7 +10,7 @@ import pytest
 from test_client_mqtt_tls import RecordingMqttClient, _install_client_import_stubs
 
 
-def run(root, series):
+def run(root, series, profile="default"):
     for name in list(sys.modules):
         if name.startswith("custom_components.lepro_cloud."):
             del sys.modules[name]
@@ -43,6 +43,12 @@ def run(root, series):
         api=types.SimpleNamespace(secret="test-account"),
     )
     co.devices = {"123": {"did": "123", "series": series, "type": 1, "control": 3}}
+    if profile == "smartbulb_family":
+        co.effect_types = {series: "smartbulb"}
+    elif profile == "d6_favourite":
+        co.devices["123"]["scenes"] = [
+            {"striplight": {"dp": "d6", "res": "00000000000000000000000000000000"}}
+        ]
 
     class Wire(RecordingMqttClient):
         def publish(self, *args, **kwargs):
@@ -103,3 +109,34 @@ def test_complete_s1_communication_matches_working_release(series):
     actual = run(root / "custom_components/lepro_cloud", series)
     # JSON normalizes tuples but preserves exact serialized payload bytes.
     assert json.loads(json.dumps(actual)) == expected[series]
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+@pytest.mark.parametrize("profile", ["smartbulb_family", "d6_favourite"])
+def test_s1_runtime_metadata_matches_executed_working_release(series, profile):
+    _install_client_import_stubs()
+    root = Path(__file__).resolve().parents[1]
+    expected = json.loads(
+        (root / "tests/fixtures/s1-runtime-legacy-wire.json").read_text()
+    )
+    actual = run(root / "custom_components/lepro_cloud", series, profile)
+    assert json.loads(json.dumps(actual)) == expected[series + "/" + profile]
+
+
+def test_s1_query_functions_are_original_working_source():
+    import ast
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "custom_components/lepro_cloud/legacy_s1_queries.py").read_text()
+    expected = json.loads((root / "tests/fixtures/s1-working-query-asts.json").read_text())
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.FunctionDef):
+            actual = ast.dump(ast.Module(body=[node], type_ignores=[]), include_attributes=False)
+            assert actual == expected[node.name]
+    protocol = ast.parse(source)
+    actual_constants = {
+        target.id: ast.dump(node.value, include_attributes=False)
+        for node in protocol.body if isinstance(node, ast.Assign)
+        for target in node.targets if isinstance(target, ast.Name)
+        and target.id in expected["_constants"]
+    }
+    assert actual_constants == expected["_constants"]
