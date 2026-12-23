@@ -166,3 +166,29 @@ Final unit suite: 876 passed. Ruff and compileall pass. No local HA instances,
 Lepro account/device access, public replies, pushes or releases were used.
 
 Three-version results: `apk-audit/startup-three-way-broker-validation.json`.
+
+## Final startup-diff review
+
+A further review of callback ordering and diagnostic failure handling found two
+additional edge cases, each first demonstrated by a failing regression:
+
+1. An exception from optional wildcard `subscribe()` bypassed the safe diagnostic
+   path. It is now caught and summarized without the foreign exception text;
+   the required subscriptions remain usable.
+2. A successful device grant could queue a page-read callback, followed by a
+   required rejection for another device before the HA loop drained its queue.
+   The first callback still sent reads before the queued transport-disconnected
+   update executed. Both normal startup reads and the post-grant callback now
+   check the immediately-set subscription-failure flag. The regression covers
+   S1, E1 and BC1.
+
+The final suite has 880 passing unit tests; Ruff, compileall and validation ZIP
+build/verification pass. The three-version mutual-TLS broker comparison was
+rerun against the reviewed code, with the same outcome: working -2 and corrected
+code receive power reports for six simulated models on startup and reconnect;
+released -8 does not. Task broker and proxy were removed. The result JSON's
+client-source SHA256 identifies the corrected file used in this run.
+
+These negative-path fixes are not claimed as Jonathan's cause: his log shows
+successful subscription grants and no corresponding exception. No physical
+validation, live HA access, public reply, push or release was performed.

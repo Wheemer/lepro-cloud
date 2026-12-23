@@ -440,3 +440,54 @@ def test_device_page_state_read_runs_after_reply_routes_exist(series, power_alre
         co._cancel_pool_connect_timers()
 
     asyncio.run(run())
+
+
+
+def test_optional_diagnostic_subscribe_exception_does_not_escape_or_leak(caplog):
+    import logging
+    import types
+
+    client = _load_client_module()
+    caplog.set_level(logging.DEBUG, logger=client._LOGGER.name)
+    co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
+    co.devices = {"123": {"did": "123", "series": "S1-30", "type": 1}}
+
+    class Broker(RecordingMqttClient):
+        def subscribe(self, topic, qos=0):
+            if isinstance(topic, str) and topic.endswith("/#"):
+                raise OSError("private-fixture-sentinel")
+            return super().subscribe(topic, qos)
+
+    co.client = Broker()
+    co.connected = True
+    co._subscribe_device(co.client, "123")
+    assert co.connected
+    assert not getattr(co, "_subscriptions_failed", False)
+    assert co._pending_device_subscriptions["123"]
+    assert "private-fixture-sentinel" not in caplog.text
+
+
+@pytest.mark.parametrize("series", ["S1-30", "E1-60", "BC1"])
+def test_required_subscription_rejection_blocks_already_queued_page_reads(series):
+    import types
+
+    async def run():
+        client = _load_client_module()
+        co = client.LeproCoordinator(types.SimpleNamespace(loop=asyncio.get_running_loop()), None, api=types.SimpleNamespace())
+        co.devices = {
+            did: {"did": did, "series": series, "type": 1, "control": 3}
+            for did in ("123", "124")
+        }
+        co.client = RecordingMqttClient()
+        co.connected = True
+        co._subscribe_device(co.client, "123")
+        co._subscribe_device(co.client, "124")
+        mids = {did: mid for mid, did in co._subscription_devices.items()}
+        co._on_subscribe(co.client, None, mids["123"], [0] * 4, None)
+        co._on_subscribe(co.client, None, mids["124"], [128] * 4, None)
+        await asyncio.sleep(0)
+        assert not co.connected
+        assert not co.client.publishes
+        co._cancel_pool_connect_timers()
+
+    asyncio.run(run())

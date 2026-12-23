@@ -719,6 +719,6 @@
       }
     ]
   },
-  "corrected_client_sha256": "bb2c1b5800005efd8a6977c2aaf22a991d3ec73465eda488be7c67ccdfffd62c",
+  "corrected_client_sha256": "023ed0e6e973c63e0f6940f4ab66465af31f1999ef6e8e43e90ef5409d508b2a",
   "task_broker_and_tls_proxy_removed": true
 }

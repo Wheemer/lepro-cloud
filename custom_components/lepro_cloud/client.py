@@ -1833,10 +1833,17 @@ class LeproCoordinator:
             self._subscription_devices[result[1]] = did
             self._pending_device_subscriptions[did].add(result[1])
         if _LOGGER.isEnabledFor(logging.DEBUG):
-            self._check_subscription(
-                client.subscribe(f"le/{did}/prp/#", qos=0),
-                did=did, kind="diagnostic_wildcard",
-            )
+            try:
+                diagnostic = client.subscribe(f"le/{did}/prp/#", qos=0)
+            except Exception as err:  # noqa: BLE001 - diagnostic failure is optional
+                log_failure(
+                    _LOGGER, logging.DEBUG,
+                    "Lepro optional MQTT diagnostic subscription failed", err,
+                )
+            else:
+                self._check_subscription(
+                    diagnostic, did=did, kind="diagnostic_wildcard",
+                )
 
     def _check_subscription(
         self, result: Any, *, did: str | None = None, kind: str = "account"
@@ -1939,6 +1946,7 @@ class LeproCoordinator:
     def _read_after_subscription(self, client: mqtt.Client, did: str) -> None:
         """Recover a missing first report after its reply routes are granted."""
         if (self._stopping or client is not self.client or not self.connected
+            or getattr(self, "_subscriptions_failed", False)
             or did not in self.devices):
             return
         if not self.device_available(did):
@@ -1964,7 +1972,8 @@ class LeproCoordinator:
         self, client: mqtt.Client, did: str, *, allow_before_subscribe: bool = False
     ) -> None:
         """Send the connection-pool state read at its scheduled point."""
-        if self._stopping or client is not self.client or did not in self.devices:
+        if (self._stopping or client is not self.client or did not in self.devices
+            or getattr(self, "_subscriptions_failed", False)):
             return
         if not self._publish_state_query(
             client, did, allow_before_subscribe=allow_before_subscribe
