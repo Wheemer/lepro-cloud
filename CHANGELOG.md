@@ -4,6 +4,10 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
+## v0.2.13-11 prerelease
+
+See the [full release notes](docs/releases/v0.2.13-11.md) for restored connection setup and S1 callback execution.
+
 ## v0.2.13-10 prerelease
 
 See the [full release notes](docs/releases/v0.2.13-10.md) for restoration of the working S1 communication sequence.
