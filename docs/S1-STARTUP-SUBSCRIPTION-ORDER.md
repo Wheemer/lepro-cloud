@@ -209,3 +209,30 @@ working -2 and the correction receive reports for all six simulated light
 models while -8 does not. No further startup mismatch was demonstrated in
 this pass. This is still not physical-device validation. Task broker and proxy
 were removed; nothing was pushed, posted or published and live HA was untouched.
+
+## Strict response-fixture comparison with the working release
+
+The next direct comparison confirmed that the login method, profile fetch,
+device discovery, MQTT profile extraction and connection signature functions
+are unchanged from v0.2.11-2. The working S1 path additionally sends a separate
+normal GET for d53; the candidate instead uses the APK-derived full search
+request for page properties after reply readiness. Four single-topic SUBSCRIBEs
+became one batch; TLS/reconnect settings and shared HTTP headers remain other
+explicit differences. The candidate is not byte-identical to the working tag.
+
+A weakness in the broker fixture was corrected: it previously returned power
+for every normal GET, including a length-only d53 read. It now returns only
+requested fields: d53-only requests receive d53 only, and d1 is returned only
+when requested. The fixture asserts that every returned datapoint was requested.
+It still models one response policy and does not claim firmware equivalence.
+
+With the stricter fixture, working v0.2.11-2 and corrected code receive valid
+power replies for all six light fixtures on startup and reconnect; v0.2.13-8
+does not. All 882 unit tests pass again. No additional integration defect was
+demonstrated in this pass; only the test fixture and evidence record changed.
+
+The server model ignores raw search requests in this specific scenario and does
+not model Lepro broker authorization or actual S1 firmware. Consequently these
+results support the transport correction but cannot guarantee Jonathan's
+physical-device recovery. No account/device/live HA access, public reply, push
+or release occurred. The task broker and TLS proxy were removed.
