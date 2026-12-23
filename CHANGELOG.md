@@ -4,6 +4,10 @@ Release notes are maintained in [docs/releases](docs/releases) and on
 [GitHub Releases](https://github.com/Wheemer/lepro-cloud/releases).
 The entries below are historical; use the README for current setup instructions.
 
+## v0.2.13-13 prerelease
+
+See the [full release notes](docs/releases/v0.2.13-13.md) for the original S1 query baseline and public configuration request restoration.
+
 ## v0.2.13-12 prerelease
 
 See the [full release notes](docs/releases/v0.2.13-12.md) for restored MQTT TLS negotiation with certificate verification.
