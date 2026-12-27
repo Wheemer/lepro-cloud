@@ -461,10 +461,16 @@ def infer_report(
 ) -> dict[str, Any]:
     """Merge APK report inference without ever generating a command."""
     result = dict(state)
+    if get_response:
+        # MqttConnection.dealDpValue sets online=1 on the GET branch and
+        # merges only supplied fields into stored status. Missing d1 must
+        # not turn an unknown or previously-off light on.
+        result[DP_ONLINE] = 1
+        return result
     if DP_ONLINE in result:
         return result
     keys = set(result)
-    if get_response or keys & {"d1", "d2", "d50", "d52", "d102"}:
+    if keys & {"d1", "d2", "d50", "d52", "d102"}:
         result[DP_ONLINE] = 1
     if "d1" not in result and keys & {"d2", "d50", "d52"}:
         result[DP_ON] = 1

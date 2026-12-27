@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
+import re
+import secrets
 import ssl
 import tempfile
 import threading
@@ -14,7 +17,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import paho.mqtt.client as mqtt
 from aiohttp import ClientError
@@ -49,6 +52,7 @@ from .log_helpers import (
     state_fields,
 )
 from .mqtt_key import MqttKeyError, load_mqtt_private_key
+from .mqtt_pool import DEVICES_PER_CONNECTION, MqttDevicePool
 from .patterns import supports_effect_capture
 from .protocol import (
     DP_ONLINE,
@@ -647,7 +651,7 @@ class LeproApi:
         url = f"https://{self._host}/pub/resources/config.series.json"
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
-                response = await self._session.get(url, headers={})
+                response = await self._session.get(url, headers={}, allow_redirects=False)
                 payload = await response.json(content_type=None)
         except (ClientError, OSError, TimeoutError, ValueError):
             raise LeproApiError(
@@ -655,20 +659,41 @@ class LeproApi:
                 region=self.region,
                 reason="product_configuration_download",
             ) from None
-        if response.status >= 400:
+        if response.status >= 300:
             raise LeproApiError("Unable to download Lepro product configuration")
         if not isinstance(payload, list):
             raise LeproApiError("Lepro product configuration is invalid")
         return [item for item in payload if isinstance(item, dict)]
 
     async def async_text(self, url: str) -> str:
-        """Download certificates, authenticating only the active HTTPS API origin."""
+        """Fetch PEMs over HTTPS from Lepro hosts; revalidate every redirect."""
         status = None
         destination_region = "unknown"
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
-                for _ in range(6):
+                for hop in range(6):
                     parsed = urlsplit(url)
+                    if hop == 0 and not parsed.scheme:
+                        # Retrofit @Url accepts relative references against
+                        # its API base URL. Keep the resulting request HTTPS.
+                        url = (
+                            urlunsplit(("https", parsed.netloc, parsed.path, parsed.query, parsed.fragment))
+                            if parsed.netloc
+                            else urljoin(f"https://{self._host}/", url)
+                        )
+                        parsed = urlsplit(url)
+                    if (
+                        parsed.scheme != "https"
+                        or not _trusted_lepro_host(parsed.hostname)
+                        or parsed.port not in (None, 443)
+                        or parsed.username is not None
+                        or parsed.password is not None
+                        or parsed.fragment
+                    ):
+                        raise LeproApiError(
+                            "Lepro certificate destination is not permitted",
+                            reason="invalid_certificate_url",
+                        )
                     trusted = (
                         parsed.scheme == "https"
                         and parsed.hostname == self._host
@@ -794,14 +819,16 @@ class LeproCoordinator:
         self._rejected_state_reports = 0
         self._filtered_state_fields = 0
 
-    async def async_start(self) -> None:
+    async def _async_start_once(self) -> None:
         """Authenticate, discover devices, and start MQTT."""
+        self._log_startup_context("before_auth")
         if self.entry.data.get("auth_implementation") == DOMAIN:
             await self.api.async_restore_session()
         elif not self.api.token or not self.api.secret:
             await self.api.async_login(
                 self.entry.data["username"], self.entry.data["password"]
             )
+        self._log_startup_context("after_auth")
         tasks = [
             asyncio.create_task(self.api.async_profile()),
             asyncio.create_task(self.api.async_devices()),
@@ -818,6 +845,7 @@ class LeproCoordinator:
             for device in devices
             if device.get("did") and is_supported_device(device)
         }
+        self._log_startup_context("discovery_complete", profile)
         await self._load_product_configs()
         await self._load_device_scenes()
         info = _mqtt_info(profile)
@@ -832,6 +860,133 @@ class LeproCoordinator:
         self._maintenance_task = self.hass.async_create_background_task(
             self._maintain_session(), "Lepro Cloud refresh"
         )
+
+    def _startup_fingerprint(self, value: Any) -> str | None:
+        """Key fingerprints to an unlogged local entry identity, never plain hashes."""
+        if value is None:
+            return None
+        key = self.__dict__.get("_startup_context_key")
+        if key is None:
+            entry_id = getattr(getattr(self, "entry", None), "entry_id", None)
+            key = str(entry_id).encode() if entry_id else secrets.token_bytes(32)
+            self._startup_context_key = key
+        return hmac.new(key, str(value).encode(), hashlib.sha256).hexdigest()[:20]
+
+    def _log_startup_context(self, stage: str, profile=None) -> None:
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        entry = getattr(self, "entry", None)
+        data = getattr(entry, "data", {})
+        configured = data.get("region")
+        override = data.get("region_override", "auto")
+        _LOGGER.debug(
+            "Lepro startup context: stage=%s fingerprint_scope=%s "
+            "configured_region=%s active_region=%s region_override=%s "
+            "account_fingerprint=%s token_present=%s login_secret_present=%s",
+            stage, "entry" if getattr(entry, "entry_id", None) else "startup",
+            safe_region(configured), safe_region(getattr(self.api, "region", None)),
+            "auto" if override == "auto" else safe_region(override),
+            self._startup_fingerprint(getattr(self.api, "uid", None)),
+            bool(getattr(self.api, "token", None)),
+            bool(getattr(self.api, "secret", None)),
+        )
+        if profile is None:
+            return
+        info = profile.get("mqtt")
+        info = info if isinstance(info, dict) else {}
+        profile_uid = profile.get("uid")
+        _LOGGER.debug(
+            "Lepro profile context: account_fingerprint=%s login_account_matches=%s "
+            "broker_fingerprint=%s tls_port=%s root_reference_fingerprint=%s "
+            "certificate_reference_fingerprint=%s devices=%s",
+            self._startup_fingerprint(profile_uid),
+            str(profile_uid) == str(getattr(self.api, "uid", None)) if profile_uid is not None else None,
+            self._startup_fingerprint(info.get("host")),
+            str(info.get("port")) == "8883",
+            self._startup_fingerprint(info.get("root")),
+            self._startup_fingerprint(info.get("cert")), len(self.devices),
+        )
+        for did, device in self.devices.items():
+            _LOGGER.debug(
+                "Lepro discovery context: device=%s device_fingerprint=%s "
+                "source_id_matches_registry=%s home_fingerprint=%s "
+                "family_context_fingerprints=%s",
+                device_index(self.devices, did), self._startup_fingerprint(did),
+                str(device.get("did")) == did,
+                self._startup_fingerprint(device.get("fid")),
+                [self._startup_fingerprint(fid) for fid in device.get("_family_ids", [])],
+            )
+
+    def _log_route_identity(self, did: str, topic: str, direction: str) -> None:
+        """Compare discovery and wire identities without logging either value."""
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            salt = self.__dict__.get("_mqtt_route_salt")
+            if salt is None:
+                salt = self._mqtt_route_salt = secrets.token_bytes(32)
+            parts = topic.split("/")
+            topic_id = parts[1] if len(parts) >= 4 and parts[0] == "le" and parts[2] == "prp" else None
+            device = self.devices.get(did)
+            source = device.get("did") if device is not None else None
+            source = str(source) if source is not None else None
+            def fingerprint(value):
+                return hashlib.sha256(salt + value.encode()).hexdigest()[:16] if value is not None else None
+            _LOGGER.debug(
+                "Lepro MQTT routing identity: device=%s direction=%s "
+                "discovery_id_present=%s registry_matches_discovery=%s "
+                "topic_matches_registry=%s topic_matches_discovery=%s "
+                "topic_device_known=%s discovery_fingerprint=%s topic_fingerprint=%s",
+                device_index(self.devices, did), direction, source is not None,
+                source == did if source is not None else None,
+                topic_id == did, topic_id == source if source is not None else None,
+                topic_id in self.devices, fingerprint(source), fingerprint(topic_id),
+            )
+
+    def _mqtt_summary_event(self, did: str, event: str, count: int = 1) -> None:
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            summaries = self.__dict__.setdefault("_mqtt_summaries", {})
+            counts = summaries.setdefault(did, dict.fromkeys(
+                ("subscriptions_acked", "reads_queued", "socket_sends", "replies_received"), 0
+            ))
+            if event in counts:
+                counts[event] += count
+            snapshot = dict(counts)
+        _LOGGER.debug(
+            "Lepro MQTT device summary: device=%s subscriptions_acked=%s "
+            "reads_queued=%s socket_sends=%s replies_received=%s "
+            "device_receipt=unconfirmed",
+            device_index(self.devices, did), snapshot["subscriptions_acked"],
+            snapshot["reads_queued"], snapshot["socket_sends"],
+            snapshot["replies_received"],
+        )
+
+    async def async_start(self) -> None:
+        """Retry a rejected startup token once before requiring reauthentication."""
+        try:
+            await self._async_start_once()
+        except LeproAuthError as err:
+            if (
+                err.code != -900
+                or self.entry.data.get("auth_implementation") == DOMAIN
+                or self._stopping
+            ):
+                raise
+            log_failure(
+                _LOGGER,
+                logging.DEBUG,
+                "Lepro startup token rejected; retrying password login once",
+                err,
+                region=getattr(self.api, "region", None),
+            )
+            # Discovery tasks have been cancelled and joined before this point.
+            # Never send the rejected token with the replacement login request.
+            self.api.token = None
+            self.api.secret = None
+            self.api.uid = None
+            await self._async_start_once()
 
     async def _load_product_configs(self) -> bool:
         """Refresh reviewed capabilities; preserve the last good remote data."""
@@ -1449,7 +1604,7 @@ class LeproCoordinator:
         return {**resolved, "key": key, "key_password": key_password}
 
     async def _resolve_cert_text(self, value: str) -> str:
-        if value.startswith(("http://", "https://")):
+        if "-----BEGIN" not in value:
             value = await self.api.async_text(value)
         if "-----BEGIN" not in value:
             raise LeproMqttError(
@@ -1465,6 +1620,8 @@ class LeproCoordinator:
         Paho's network loop. A temporary broker outage must make entities
         unavailable, rather than repeatedly restart discovery and login.
         """
+        host, port = _validate_mqtt_endpoint(info)
+        setup_reason = "mqtt_certificate_file_failed"
         tmp = tempfile.TemporaryDirectory(prefix="lepro_cloud_")
         client: mqtt.Client | None = None
         loop_started = False
@@ -1479,12 +1636,17 @@ class LeproCoordinator:
                 path.write_text(certs[name], encoding="utf-8")
                 path.chmod(0o600)
 
-            client = mqtt.Client(
-                mqtt.CallbackAPIVersion.VERSION2,
-                # The Android app uses the login secret in its client ID.
-                client_id=f"lepro-app-{self.api.secret}",
-                clean_session=True,
-            )
+            setup_reason = "mqtt_client_setup_failed"
+            if len(getattr(self, "devices", {})) > DEVICES_PER_CONNECTION:
+                client = MqttDevicePool(self.api.secret, list(self.devices))
+            else:
+                client = mqtt.Client(
+                    mqtt.CallbackAPIVersion.VERSION2,
+                    # The Android app uses the login secret in its client ID.
+                    client_id=f"lepro-app-{self.api.secret}",
+                    clean_session=True,
+                )
+            setup_reason = "mqtt_tls_setup_failed"
             client.tls_set(
                 ca_certs=str(paths["root"]),
                 certfile=str(paths["cert"]),
@@ -1499,9 +1661,11 @@ class LeproCoordinator:
             client.on_message = _mqtt_callback(self._on_message)
             client.on_subscribe = _mqtt_callback(self._on_subscribe)
             client.on_publish = _mqtt_callback(self._on_publish)
-            client.connect_async(str(info["host"]), int(info["port"]), MQTT_KEEPALIVE)
+            setup_reason = "mqtt_connection_setup_failed"
+            client.connect_async(host, port, MQTT_KEEPALIVE)
             self.client = client
             self.tmp = tmp
+            setup_reason = "mqtt_loop_start_failed"
             loop_result = client.loop_start()
             if loop_result not in (None, mqtt.MQTT_ERR_SUCCESS):
                 raise LeproMqttError(
@@ -1529,7 +1693,7 @@ class LeproCoordinator:
             )
             if isinstance(err, LeproMqttError):
                 raise
-            raise LeproMqttError("Unable to connect to Lepro MQTT") from None
+            raise LeproMqttError("Unable to configure Lepro MQTT", reason=setup_reason) from None
 
         self.tmp = tmp
         self.client = client
@@ -1540,7 +1704,14 @@ class LeproCoordinator:
         self._request_refresh()
         _LOGGER.debug("Lepro MQTT connection attempt failed; Paho will reconnect")
 
-    def _on_connect(
+    def _on_connect(self, client, userdata, flags, reason_code, properties):
+        with self.__dict__.setdefault("_subscription_lock", threading.RLock()):
+            try:
+                self._on_connect_locked(client, userdata, flags, reason_code, properties)
+            finally:
+                self._subscription_registering = False
+
+    def _on_connect_locked(
         self,
         client: mqtt.Client,
         _userdata: Any,
@@ -1552,6 +1723,10 @@ class LeproCoordinator:
             getattr(self, "client", None) is not None and client is not self.client
         ):
             return
+        with self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock()):
+            self._mqtt_summaries = {}
+            self._mqtt_read_mids = {}
+            self._mqtt_early_sends = set()
         if _reason_failed(reason_code):
             self._request_refresh()
             _LOGGER.warning(
@@ -1569,6 +1744,8 @@ class LeproCoordinator:
         self.hass.loop.call_soon_threadsafe(self._set_transport_state, client, True)
         # Paho invokes SUBACK callbacks after on_connect returns. Keep reads
         # behind each device's complete subscription set, including reconnects.
+        self._subscription_registering = True
+        self._early_subacks = {}
         self._subscriptions_failed = False
         self._subscription_devices = {}
         self._pending_device_subscriptions = {did: set() for did in self.devices}
@@ -1586,6 +1763,11 @@ class LeproCoordinator:
             self._check_subscription(
                 client.subscribe(f"le/{secret}/act/app/exe", qos=0)
             )
+
+        self._subscription_registering = False
+        early, self._early_subacks = self._early_subacks, {}
+        for mid, codes in early.items():
+            self._on_subscribe_locked(client, mid, codes)
 
     def _check_subscription(
         self, result: Any, *, did: str | None = None, kind: str = "account"
@@ -1609,14 +1791,16 @@ class LeproCoordinator:
             )
             self._request_refresh()
 
-    def _on_subscribe(
-        self,
-        client: mqtt.Client,
-        _userdata: Any,
-        mid: int,
-        reason_codes: list[Any],
-        _properties: Any,
-    ) -> None:
+    def _on_subscribe(self, client, _userdata, mid, reason_codes, _properties):
+        with self.__dict__.setdefault("_subscription_lock", threading.RLock()):
+            if client is not self.client or self._stopping:
+                return
+            if getattr(self, "_subscription_registering", False):
+                self._early_subacks[mid] = reason_codes
+                return
+            self._on_subscribe_locked(client, mid, reason_codes)
+
+    def _on_subscribe_locked(self, client, mid, reason_codes):
         if (
             self._stopping
             or client is not self.client
@@ -1641,6 +1825,7 @@ class LeproCoordinator:
             self._request_refresh()
             return
         if did is not None:
+            self._mqtt_summary_event(did, "subscriptions_acked", len(reason_codes))
             pending = self._pending_device_subscriptions.get(did)
             if pending is not None:
                 pending.discard(mid)
@@ -1663,6 +1848,17 @@ class LeproCoordinator:
         ):
             self._probe_online(did)
 
+        if product_series(self.devices[did]) in {"P1", "STV1"}:
+            self._publish_screen_reads(client, did)
+
+    def _publish_screen_reads(self, client, did):
+        series = product_series(self.devices[did])
+        if series == "P1":
+            # HomeDeviceAdapter.getOnline, separate from the P1 pool list.
+            self._publish_online_probe(did, ["d1"])
+        elif series == "STV1":
+            self._publish_online_probe(did, ["d2", "d52", "d53", "d150", "d151", "d153", "d154", "d157", "d172"])
+
     def _on_publish(
         self,
         client: mqtt.Client,
@@ -1674,6 +1870,16 @@ class LeproCoordinator:
         """QoS 0 completion means socket send, not broker/device acknowledgement."""
         if self._stopping or client is not self.client:
             return
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            did = self.__dict__.setdefault("_mqtt_read_mids", {}).pop(mid, None)
+            if did is None:
+                early = self.__dict__.setdefault("_mqtt_early_sends", set())
+                if len(early) >= 2048:
+                    early.clear()
+                early.add(mid)
+            else:
+                self._mqtt_summary_event(did, "socket_sends")
         _LOGGER.debug(
             "Lepro MQTT publish sent: mid=%s qos=0 device_receipt=unconfirmed",
             mid if type(mid) is int else None,
@@ -1681,7 +1887,21 @@ class LeproCoordinator:
 
     def _log_read_publish(self, did: str, kind: str, result: Any) -> None:
         """Correlate local sends without exposing a device ID or topic."""
+        self._log_route_identity(did, f"le/{did}/prp/get", "send")
         mid = getattr(result, "mid", None)
+        lock = self.__dict__.setdefault("_mqtt_summary_lock", threading.RLock())
+        with lock:
+            self._mqtt_summary_event(did, "reads_queued")
+            if type(mid) is int:
+                early = self.__dict__.setdefault("_mqtt_early_sends", set())
+                if mid in early:
+                    early.remove(mid)
+                    self._mqtt_summary_event(did, "socket_sends")
+                else:
+                    pending = self.__dict__.setdefault("_mqtt_read_mids", {})
+                    if len(pending) >= 2048:
+                        pending.clear()
+                    pending[mid] = did
         _LOGGER.debug(
             "Lepro MQTT read queued: device=%s request=%s mid=%s qos=0",
             device_index(self.devices, did),
@@ -1852,6 +2072,8 @@ class LeproCoordinator:
             if message.topic not in subscription_topics(did):
                 self._log_mqtt_receive(message, "unexpected_topic")
                 return
+            self._log_route_identity(did, message.topic, "receive")
+            self._mqtt_summary_event(did, "replies_received")
             topic_kind = "/".join(
                 parts[3:]
             )  # Already matched a fixed subscription suffix.
@@ -1884,9 +2106,12 @@ class LeproCoordinator:
                 filtered = len(state) - len(clean)
                 clean = infer_report(
                     clean,
-                    get_response=parts[-1] == "getr"
+                    # APK dealDpValue marks numeric-device property GET
+                    # replies online, including d53 alone, before merging
+                    # their fields. Camera privacy replies are separate.
+                    get_response=topic_kind == "getr"
                     and did.isdigit()
-                    and clean.keys() != {"d53"},
+                    and "d204" not in state,
                 )
                 if filtered:
                     self.hass.loop.call_soon_threadsafe(
@@ -2011,6 +2236,10 @@ class LeproCoordinator:
     def _state_query_datapoints(self, device: Mapping[str, Any]) -> tuple[str, ...]:
         """Use the same product-aware query for startup and recovery."""
         series = product_series(device)
+        if series == "P1":
+            return (DP_ONLINE, "d100", "d101", "d102", "d4", "d5")
+        if series == "STV1":
+            return (DP_ONLINE, "d1", "d2", "d3", "d4", "d5", "d50", "d52")
         family = effect_family(device, getattr(self, "effect_types", {}))
         extra = tuple(
             dict.fromkeys(
@@ -2148,6 +2377,7 @@ class LeproCoordinator:
                 "Lepro capture state query rejected: code=%s", safe_code(result.rc)
             )
             return False
+        self._log_read_publish(did, "capture", result)
         _LOGGER.debug(
             "Lepro capture state query queued: device=%s datapoints=%s",
             device_index(self.devices, did),
@@ -2200,6 +2430,8 @@ class LeproCoordinator:
         if did in getattr(self, "_pending_device_subscriptions", {}):
             return
         self._publish_online_probe(did, ["d1"])
+        if product_series(self.devices.get(did, {})).startswith("S1-"):
+            self._publish_optional_state_query(self.client, did, "d1")
         if product_series(self.devices.get(did, {})) == "BC1":
             self._publish_power_query(did)
             self._publish_online_probe(
@@ -2369,11 +2601,13 @@ class LeproCoordinator:
         if pending is None or (pattern is None and brightness is None):
             return
         # The APK's getDpState request has no ID. Only collect its search
-        # replies inside this Save attempt, never values from the state cache,
-        # ordinary status queries, or unsolicited reports.
-        if identifier is not None or topic_kind != "dsr/app/getr":
+        # replies inside this Save attempt, never values from the state cache
+        # or unsolicited reports. Both ordinary and search GETs can reply.
+        if identifier is not None or topic_kind not in {"getr", "dsr/app/getr"}:
             pending.update(fields={}, candidate=None)
             return
+        if pending.get("source") != topic_kind:
+            pending.update(fields={}, candidate=None, source=topic_kind)
         fields = pending["fields"]
         for key, value in (("d50", pattern), (DP_RGBIC_BRIGHTNESS, brightness)):
             if value is not None:
@@ -2605,3 +2839,41 @@ def _reason_failed(reason_code: Any) -> bool:
         return int(reason_code) != 0
     except (TypeError, ValueError):
         return bool(reason_code)
+
+
+def _trusted_lepro_host(host: str | None) -> bool:
+    """Allow only DNS labels beneath Lepro's production domain, never IPs."""
+    return isinstance(host, str) and bool(
+        re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+lepro\.com", host)
+    )
+
+
+def _trusted_mqtt_host(host: str | None) -> bool:
+    """Permit Lepro hosts and AWS IoT data endpoints supplied by its profile."""
+    return _trusted_lepro_host(host) or (
+        isinstance(host, str)
+        and bool(re.fullmatch(
+            r"[a-z0-9]+(?:-ats)?\.iot\.[a-z]{2}(?:-[a-z]+)+-[0-9]+\.amazonaws\.com",
+            host,
+        ))
+    )
+
+
+def _validate_mqtt_endpoint(info: Mapping[str, Any]) -> tuple[str, int]:
+    host = info.get("host")
+    # DNS names are case-insensitive; one final dot denotes the DNS root.
+    # Do not strip whitespace or multiple dots, which could hide malformed input.
+    if isinstance(host, str):
+        host = host.lower().removesuffix(".")
+    port = info.get("port")
+    if not _trusted_mqtt_host(host):
+        raise LeproMqttError(
+            "Lepro MQTT broker hostname is not permitted",
+            reason="invalid_mqtt_host",
+        )
+    if type(port) not in (str, int) or str(port) != "8883":
+        raise LeproMqttError(
+            "Lepro MQTT broker port is not permitted",
+            reason="invalid_mqtt_port",
+        )
+    return host, 8883

@@ -463,11 +463,16 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 api._host = "127.0.0.1"
                 api._session = session
                 api.token = "fixture-token"
-                self.assertEqual(await api.async_text("https://127.0.0.1/cert"), pem)
+                with patch.object(client, "_trusted_lepro_host", return_value=True):
+                    self.assertEqual(await api.async_text("https://127.0.0.1/cert"), pem)
                 self.assertEqual(seen[0]["App-Name"], client.APP_NAME)
                 api.token = None
-                with self.assertRaises(client.LeproApiError):
+                with (
+                    patch.object(client, "_trusted_lepro_host", return_value=True),
+                    self.assertRaises(client.LeproApiError) as error,
+                ):
                     await api.async_text("https://127.0.0.1/cert")
+                self.assertEqual(error.exception.http_status, 403)
         finally:
             await runner.cleanup()
 
@@ -767,7 +772,13 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     if kind == 1:
                         writer.write(b"\x20\x02\x00\x00")
                     elif kind == 8:
-                        writer.write(b"\x90\x03" + body[:2] + b"\x00")
+                        offset = 2
+                        grants = 0
+                        while offset < len(body):
+                            length = int.from_bytes(body[offset : offset + 2], "big")
+                            offset += 2 + length + 1
+                            grants += 1
+                        writer.write(bytes([0x90, 2 + grants]) + body[:2] + bytes(grants))
                     elif kind == 12:
                         writer.write(b"\xd0\x00")
                     elif kind == 3:
@@ -784,7 +795,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                                 frame(
                                     topic + "r",
                                     {
-                                        "id": data["id"],
+                                        **({"id": data["id"]} if "id" in data else {}),
                                         "c": 200,  # d-bearing envelope is still state.
                                         "d": reported,
                                     },
@@ -815,19 +826,26 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.02)
 
         await self.co._stop_transport()
-        self.co.devices = {"123": {"did": "123", "type": 1, "series": "B1"}}
+        count = getattr(self, "_pool_test_devices", 1)
+        self.co.devices = {str(123 + index): {"did": str(123 + index), "type": 1, "series": "B1"} for index in range(count)}
         self.co.api.secret = "fixture-secret"
         try:
-            await self.co._async_start_mqtt(
-                {"host": "127.0.0.1", "port": server.sockets[0].getsockname()[1]},
-                {
-                    "root": cert.read_text(),
-                    "cert": cert.read_text(),
-                    "key": key.read_text(),
-                    "key_password": "fixture",
-                },
-            )
-            await until(lambda: self.co.device_available("123"))
+            # Only this offline fixture permits loopback and its ephemeral port.
+            # Production endpoint rejection is covered by the unit regressions.
+            with patch.object(
+                client, "_validate_mqtt_endpoint",
+                side_effect=lambda info: (info["host"], info["port"]),
+            ):
+                await self.co._async_start_mqtt(
+                    {"host": "127.0.0.1", "port": server.sockets[0].getsockname()[1]},
+                    {
+                        "root": cert.read_text(),
+                        "cert": cert.read_text(),
+                        "key": key.read_text(),
+                        "key_password": "fixture",
+                    },
+                )
+            await until(lambda: all(self.co.device_available(did) for did in self.co.devices))
             self.assertTrue(packets)
             self.assertTrue(all(topic.endswith("/get") for topic, _ in packets))
             await self.hass.async_add_executor_job(self.co.command, "123", {"d1": 0})
@@ -836,7 +854,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             connections[0].close()
             await until(lambda: not self.co.connected)
             await until(
-                lambda: len(connections) > 1 and self.co.device_available("123")
+                lambda: len(connections) > (2 if count > 10 else 1) and all(self.co.device_available(did) for did in self.co.devices)
             )
             await self.co.async_stop()
             self.assertIsNone(self.co.client)
@@ -850,6 +868,10 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             for task in list(tasks):
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def test_real_paho_pool_routes_eleven_devices_and_recovers_one_connection(self):
+        self._pool_test_devices = 11
+        await self.test_real_paho_mutual_tls_query_command_reconnect_and_shutdown()
 
     async def test_low_tv_brightness_and_white_readback_use_the_correct_fields(self):
         entity = light.LeproCloudLight(self.co, "lamp", {"type": 1, "series": "STV1"})
@@ -2180,8 +2202,9 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 await entity.async_turn_on(brightness=128)
                 values = self.broker.messages[-1][1]["d"]
                 with self.subTest(picker=picker, mode=mode):
-                    self.assertEqual(values["d2"], mode)
-                    self.assertIn(dp, values)
+                    native_rgb = picker in {"rgb", "diy2"} and mode in {0, 1}
+                    self.assertEqual(values["d2"], 2 if native_rgb else mode)
+                    self.assertIn("d52" if native_rgb else dp, values)
 
     async def test_apk_negative_auth_codes_and_non_auth_failures(self):
         for code in (-202, -203, -204, -205, -900, -904, -905, -100):
@@ -2428,7 +2451,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_brightness_preserves_all_work_modes_with_cached_color(self):
-        for mode, dp in ((0, "d3"), (1, "d5"), (2, "d52"), (3, "d52"), (5, "d52")):
+        for mode in (0, 1, 2, 3, 5):
             self.co.states["lamp"] = {
                 "d1": 1,
                 "d2": mode,
@@ -2444,8 +2467,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             await entity.async_turn_on(brightness=128)
             values = self.broker.messages[-1][1]["d"]
             with self.subTest(mode=mode):
-                self.assertEqual(values["d2"], mode)
-                self.assertIn(dp, values)
+                self.assertEqual(values["d2"], 2 if mode in {0, 1} else mode)
+                self.assertIn("d52", values)
                 self.assertEqual(self.co.states["lamp"]["d2"], mode)
 
     async def test_p1_writer_values_and_no_optimistic_confirmation(self):
@@ -2481,6 +2504,23 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(PRODUCT_CONFIGS), 70)
         for value in BULB_PRESETS.values():
             scene_brightness(value, 100)
+
+    async def test_s1_length_only_getr_matches_apk_online_without_inventing_power(self):
+        for series in ("S1-5", "S1-30"):
+            for power in (None, 0, 1):
+                with self.subTest(series=series, power=power):
+                    self.co.devices = {"123": {"did": "123", "series": series, "type": 1}}
+                    self.co.states = {"123": {} if power is None else {"d1": power}}
+                    self.co._fresh.clear()
+                    before = len(self.broker.messages)
+                    for _ in range(3):
+                        await self.report("123", {"d53": 30}, suffix="getr")
+                    entity = light.LeproCloudLight(self.co, "123", self.co.devices["123"])
+                    self.assertTrue(entity.available)
+                    self.assertEqual(self.co.states["123"]["online"], 1)
+                    self.assertEqual(self.co.states["123"]["d53"], 30)
+                    self.assertIs(entity.is_on, None if power is None else bool(power))
+                    self.assertEqual(len(self.broker.messages), before)
 
     async def test_diagnostics_excludes_account_identity_and_secrets(self):
         self.entry.runtime_data = self.co
