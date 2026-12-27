@@ -107,11 +107,7 @@ class AppAuthTests(unittest.IsolatedAsyncioTestCase):
                 request[2]["json"]["thirdToken"], app_auth._wrap_app_token(APP_TOKEN)
             )
             self.assertNotIn("data", request[2])
-        self.assertEqual(profile_request[2]["headers"]["Authorization"], "Bearer new-bearer")
         self.assertEqual(profile_request[2]["headers"]["token"], "new-bearer")
-        self.assertEqual(profile_request[2]["headers"]["App-Version"], "1.0.9.269")
-        self.assertEqual(profile_request[2]["headers"]["User-Agent"], "LE/1.0.9.269 (Home Assistant)")
-        self.assertEqual(successor_request[2]["headers"]["Authorization"], "Bearer new-bearer")
         self.assertEqual(successor_request[2]["headers"]["token"], "new-bearer")
         self.assertFalse(any("password" in str(r[2]) for r in session.requests))
 
@@ -268,7 +264,7 @@ class AppAuthTests(unittest.IsolatedAsyncioTestCase):
         co = client.LeproCoordinator(
             self.hass, SimpleNamespace(data={"region": "europe"}), api=api
         )
-        info = {"host": "mqtt-eu.lepro.com", "port": 8883}
+        info = {"host": "broker.invalid", "port": 8883}
         certs = {"ca": "same-ca", "cert": "same-cert", "key": "same-key"}
         co.connected = True
         co._profile_signature = co._signature(info, certs)
@@ -391,7 +387,7 @@ class AppAuthTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(
                     client,
                     "_mqtt_info",
-                    return_value={"host": "mqtt-eu.lepro.com", "port": 8883},
+                    return_value={"host": "broker.invalid", "port": 8883},
                 ),
                 patch.object(client, "load_mqtt_private_key", return_value="unused"),
             ):

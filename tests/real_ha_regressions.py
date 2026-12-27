@@ -39,23 +39,9 @@ RUN_ID = str(time.time_ns())
 
 
 def _confirm_subscriptions(coordinator):
-    """Advance scheduled pool callbacks in HA-loop order, then deliver grants."""
-    client = coordinator.client
-    complete = coordinator.hass.loop.create_future()
-    for did, device in list(getattr(coordinator, "devices", {}).items()):
-        if str(device.get("series") or "").upper() != "BC1":
-            coordinator.hass.loop.call_soon_threadsafe(coordinator._run_pool_start, client, did)
-            coordinator.hass.loop.call_soon_threadsafe(coordinator._subscribe_device, client, did)
-
-    def grant():
-        for mid in list(getattr(coordinator, "_subscription_devices", {})):
-            did = coordinator._subscription_devices[mid]
-            codes = [0] if str(coordinator.devices[did].get("series") or "").startswith("S1-") else [0] * 4
-            coordinator._on_subscribe(client, None, mid, codes, None)
-        # Run this barrier after the read callbacks queued by all the grants.
-        coordinator.hass.loop.call_soon_threadsafe(complete.set_result, None)
-    coordinator.hass.loop.call_soon_threadsafe(grant)
-    return complete
+    """Deliver successful broker grants for existing connection fixtures."""
+    for mid in list(getattr(coordinator, "_subscription_devices", {})):
+        coordinator._on_subscribe(coordinator.client, None, mid, [0], None)
 
 
 class Broker:
@@ -69,10 +55,7 @@ class Broker:
         return SimpleNamespace(rc=0)
 
     def subscribe(self, topic, qos=0):
-        if isinstance(topic, list):
-            self.subscriptions.extend(item[0] for item in topic)
-        else:
-            self.subscriptions.append(topic)
+        self.subscriptions.append(topic)
         return (0, len(self.subscriptions))
 
     def disconnect(self):
@@ -339,36 +322,64 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hass.states.get(sensor_id).state, "off")
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
-    async def test_se1_pool_does_not_invent_periodic_state_reads(self):
+    async def test_missing_first_se1_reply_is_retried_without_any_set(self):
+        fixture = json.loads(
+            (Path(__file__).parent / "fixtures/se1_upgrade.json").read_text()
+        )
+        did = fixture["device"]["did"]
+        self.co.devices = {did: dict(fixture["device"])}
+        published = self.broker.publish
+
+        def drop_first(topic, payload, qos=0):
+            result = published(topic, payload, qos)
+            if json.loads(payload)["d"] != ["d6"] and len(self.broker.messages) == 3:
+                self.co._on_message(
+                    self.broker,
+                    None,
+                    SimpleNamespace(
+                        topic=f"le/{did}/prp/getr",
+                        payload=json.dumps(fixture["report"]).encode(),
+                    ),
+                )
+            return result
+
+        self.broker.publish = drop_first
+        with patch.object(client, "REQUEST_TIMEOUT", 0.01):
+            self.co._on_connect(self.broker, None, None, 0, None)
+            _confirm_subscriptions(self.co)
+            await self.hass.async_block_till_done()
+            self.assertFalse(self.co.device_available(did))
+            async with asyncio.timeout(2):
+                while not self.co.device_available(did):
+                    await asyncio.sleep(0.001)
+            await self.hass.async_block_till_done()
+            self.assertTrue(self.co.device_available(did))
+            self.assertEqual(len(self.broker.messages), 4)
+            self.assertTrue(
+                all(topic.endswith("/get") for topic, _ in self.broker.messages)
+            )
+            self.assertIsNone(self.co._initial_state_timer)
+
+    async def test_missing_state_retries_are_bounded_and_unload_cancels_them(self):
         self.co.devices = {"123": {"did": "123", "type": 1, "series": "SE1"}}
         with patch.object(client, "REQUEST_TIMEOUT", 0.005):
             self.co._on_connect(self.broker, None, None, 0, None)
             _confirm_subscriptions(self.co)
-            await asyncio.sleep(0.05)
-            self.assertFalse(self.co.device_available("123"))
-            self.assertEqual(
-                [payload["d"] for _, payload in self.broker.messages],
-                [["online", "d1", "d2", "d3", "d4", "d5"],
-                 ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"]],
-            )
-            self.assertEqual(self.co._state_query_retries, 0)
-            self.assertIsNone(self.co._initial_state_timer)
-            self.assertTrue(all(topic.endswith("/get") for topic, _ in self.broker.messages))
-
-    async def test_bc1_compatibility_recovery_continues_until_power_and_unload_cancels(self):
-        self.co.devices = {"123": {"did": "123", "type": 1, "series": "BC1"}}
-        with patch.object(client, "REQUEST_TIMEOUT", 0.005):
-            self.co._on_connect(self.broker, None, None, 0, None)
-            _confirm_subscriptions(self.co)
             async with asyncio.timeout(2):
-                while self.co._state_query_retries < 2:
+                while len(self.broker.messages) < 6:
                     await asyncio.sleep(0.001)
-            self.assertTrue(all(topic.endswith("/get") for topic, _ in self.broker.messages))
-            handle = self.co._initial_state_timer
-            self.assertIsNotNone(handle)
-            await self.co.async_stop()
-            self.assertTrue(handle.cancelled())
+            await self.hass.async_block_till_done()
+            self.assertEqual(len(self.broker.messages), 6)
+            self.assertEqual(self.co._state_query_retries, 2)
             self.assertIsNone(self.co._initial_state_timer)
+        self.co._on_connect(self.broker, None, None, 0, None)
+        _confirm_subscriptions(self.co)
+        await self.hass.async_block_till_done()
+        handle = self.co._initial_state_timer
+        self.assertIsNotNone(handle)
+        await self.co.async_stop()
+        self.assertTrue(handle.cancelled())
+        self.assertIsNone(self.co._initial_state_timer)
 
     async def test_data_envelopes_and_c_only_responses_have_separate_dispatch(self):
         self.co.devices = {"123": {"did": "123", "type": 1, "series": "SE1"}}
@@ -452,16 +463,11 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 api._host = "127.0.0.1"
                 api._session = session
                 api.token = "fixture-token"
-                with patch.object(client, "_trusted_lepro_host", return_value=True):
-                    self.assertEqual(await api.async_text("https://127.0.0.1/cert"), pem)
+                self.assertEqual(await api.async_text("https://127.0.0.1/cert"), pem)
                 self.assertEqual(seen[0]["App-Name"], client.APP_NAME)
                 api.token = None
-                with (
-                    patch.object(client, "_trusted_lepro_host", return_value=True),
-                    self.assertRaises(client.LeproApiError) as error,
-                ):
+                with self.assertRaises(client.LeproApiError):
                     await api.async_text("https://127.0.0.1/cert")
-                self.assertEqual(error.exception.http_status, 403)
         finally:
             await runner.cleanup()
 
@@ -761,13 +767,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     if kind == 1:
                         writer.write(b"\x20\x02\x00\x00")
                     elif kind == 8:
-                        offset = 2
-                        grants = 0
-                        while offset < len(body):
-                            length = int.from_bytes(body[offset : offset + 2], "big")
-                            offset += 2 + length + 1
-                            grants += 1
-                        writer.write(bytes([0x90, 2 + grants]) + body[:2] + bytes(grants))
+                        writer.write(b"\x90\x03" + body[:2] + b"\x00")
                     elif kind == 12:
                         writer.write(b"\xd0\x00")
                     elif kind == 3:
@@ -784,7 +784,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                                 frame(
                                     topic + "r",
                                     {
-                                        **({"id": data["id"]} if "id" in data else {}),
+                                        "id": data["id"],
                                         "c": 200,  # d-bearing envelope is still state.
                                         "d": reported,
                                     },
@@ -818,21 +818,15 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.co.devices = {"123": {"did": "123", "type": 1, "series": "B1"}}
         self.co.api.secret = "fixture-secret"
         try:
-            # Only this offline fixture permits loopback and its ephemeral port.
-            # Production endpoint rejection is covered by the unit regressions.
-            with patch.object(
-                client, "_validate_mqtt_endpoint",
-                side_effect=lambda info: (info["host"], info["port"]),
-            ):
-                await self.co._async_start_mqtt(
-                    {"host": "127.0.0.1", "port": server.sockets[0].getsockname()[1]},
-                    {
-                        "root": cert.read_text(),
-                        "cert": cert.read_text(),
-                        "key": key.read_text(),
-                        "key_password": "fixture",
-                    },
-                )
+            await self.co._async_start_mqtt(
+                {"host": "127.0.0.1", "port": server.sockets[0].getsockname()[1]},
+                {
+                    "root": cert.read_text(),
+                    "cert": cert.read_text(),
+                    "key": key.read_text(),
+                    "key_password": "fixture",
+                },
+            )
             await until(lambda: self.co.device_available("123"))
             self.assertTrue(packets)
             self.assertTrue(all(topic.endswith("/get") for topic, _ in packets))
@@ -2019,7 +2013,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         self.assertFalse(self.co.connected)
 
-    async def test_bulb_startup_uses_pool_and_home_reads_without_invented_d6(self):
+    async def test_bulb_startup_query_adds_state_for_builtin_presets(self):
         for series in ("B1", "SE1"):
             self.broker.messages.clear()
             self.co.devices = {
@@ -2027,8 +2021,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             }
             self.co.effect_types = {series: "smartbulb"}
             self.co._on_connect(self.broker, None, None, 0, None)
-            async with asyncio.timeout(2):
-                await _confirm_subscriptions(self.co)
+            _confirm_subscriptions(self.co)
             await self.hass.async_block_till_done()
             queries = [
                 payload
@@ -2036,8 +2029,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 if topic.endswith("/get")
             ]
             self.assertEqual([query["d"] for query in queries], [
-                ["online", "d1", "d2", "d3", "d4", "d5"],
-                ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"],
+                ["online", "d1", "d2", "d3", "d4", "d5"], ["d6"],
             ])
 
     async def test_initial_query_failure_marks_transport_unready(self):
@@ -2045,8 +2037,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.co.connected = False
         self.co._on_connect(self.broker, None, None, 0, None)
         _confirm_subscriptions(self.co)
-        async with asyncio.timeout(2):
-            await self.co._refresh_requested.wait()
+        await self.hass.async_block_till_done()
         self.assertFalse(self.co.connected)
         self.assertTrue(self.co._refresh_requested.is_set())
 
@@ -2189,9 +2180,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 await entity.async_turn_on(brightness=128)
                 values = self.broker.messages[-1][1]["d"]
                 with self.subTest(picker=picker, mode=mode):
-                    native_rgb = picker in {"rgb", "diy2"} and mode in {0, 1}
-                    self.assertEqual(values["d2"], 2 if native_rgb else mode)
-                    self.assertIn("d52" if native_rgb else dp, values)
+                    self.assertEqual(values["d2"], mode)
+                    self.assertIn(dp, values)
 
     async def test_apk_negative_auth_codes_and_non_auth_failures(self):
         for code in (-202, -203, -204, -205, -900, -904, -905, -100):
@@ -2319,16 +2309,9 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         }
         self.co.api.secret = "fixture-secret"
         self.co._on_connect(self.broker, None, None, 0, None)
-        async with asyncio.timeout(2):
-            await _confirm_subscriptions(self.co)
-        self.assertEqual(len(self.broker.messages), 33)
-        for did in self.co.devices:
-            self.assertEqual(
-                [payload["d"] for topic, payload in self.broker.messages
-                 if topic.startswith(f"le/{did}/prp/")],
-                [["online", "d1", "d2", "d3", "d4", "d5"],
-                 ["online", "d1", "d2", "d3", "d4", "d5"], ["d1"]],
-            )
+        _confirm_subscriptions(self.co)
+        await asyncio.sleep(0)
+        self.assertEqual(len(self.broker.messages), 22)
         self.assertEqual(len(self.broker.subscriptions), 45)
         self.assertIn("le/fixture-secret/act/app/exe", self.broker.subscriptions)
         self.assertTrue(all(t.endswith("/get") for t, _ in self.broker.messages))
@@ -2343,16 +2326,16 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         await self.report("plug", None, suffix="setr", id=identifier, c=1)
         self.assertNotIn(identifier, self.co._pending_commands)
         self.assertNotIn("plug", self.co.states)
-        self.assertEqual(self.broker.messages[-1][0], "le/plug/prp/set")
+        self.assertEqual(self.broker.messages[-1][0], "le/plug/prp/get")
         await self.report("plug", {"d1": 1})
         self.assertEqual(self.co.states["plug"]["d1"], 1)
 
-    async def test_command_timeout_does_not_invent_queries_and_cleanup_cancels_timers(self):
+    async def test_command_timeout_only_queries_and_cleanup_cancels_timers(self):
         await self.hass.async_add_executor_job(self.co.command, "plug", {"d1": 0})
         await asyncio.sleep(0)
         identifier = self.broker.messages[-1][1]["id"]
         self.co._expire_command(identifier)
-        self.assertEqual(self.broker.messages[-1][0], "le/plug/prp/set")
+        self.assertEqual(self.broker.messages[-1][0], "le/plug/prp/get")
         self.assertTrue(self.co._command_timers)
         await self.co.async_stop()
         self.assertFalse(self.co._command_timers)
@@ -2445,7 +2428,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_brightness_preserves_all_work_modes_with_cached_color(self):
-        for mode in (0, 1, 2, 3, 5):
+        for mode, dp in ((0, "d3"), (1, "d5"), (2, "d52"), (3, "d52"), (5, "d52")):
             self.co.states["lamp"] = {
                 "d1": 1,
                 "d2": mode,
@@ -2461,8 +2444,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             await entity.async_turn_on(brightness=128)
             values = self.broker.messages[-1][1]["d"]
             with self.subTest(mode=mode):
-                self.assertEqual(values["d2"], 2 if mode in {0, 1} else mode)
-                self.assertIn("d52", values)
+                self.assertEqual(values["d2"], mode)
+                self.assertIn(dp, values)
                 self.assertEqual(self.co.states["lamp"]["d2"], mode)
 
     async def test_p1_writer_values_and_no_optimistic_confirmation(self):

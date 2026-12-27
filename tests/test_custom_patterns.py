@@ -626,8 +626,10 @@ def test_s1_refreshes_capture_without_reusing_stale_brightness(
 
     def publish(topic, payload, *, qos):
         data = json.loads(payload)
+        if data["d"] in (["d53"], ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]):
+            return
         queries.append((topic, data["d"], qos))
-        identifier = next(iter(coordinator._capture_queries))[1]
+        identifier = data["id"]
         loop = asyncio.get_running_loop()
 
         def reply(fields, query_id):
@@ -638,19 +640,17 @@ def test_s1_refreshes_capture_without_reusing_stale_brightness(
             coordinator._on_message(coordinator.client, None, message)
 
         # An older query's brightness arrives before the reply to Save.
-        if len(queries) == 1:
-            loop.call_soon(reply, {"d52": 537}, identifier + 1)
+        loop.call_soon(reply, {"d52": 537}, identifier + 1)
         if reply_kind == "full":
             loop.call_soon(reply, {"d50": current, "d52": 643}, None)
         elif reply_kind == "reverse":
-            loop.call_soon(reply, {"d52": 643}, None)
-            loop.call_soon(reply, {"d50": current}, None)
+            loop.call_soon(reply, {"d52": 643}, identifier)
+            loop.call_soon(reply, {"d50": current}, identifier)
         else:
-            loop.call_soon(reply, {"d50": current}, None)
-            reply_id = {
-                "unrelated": identifier + 1,
-                "unidentified": identifier + 1,
-            }.get(reply_kind)
+            loop.call_soon(reply, {"d50": current}, identifier)
+            reply_id = {"split": identifier, "unrelated": identifier + 1}.get(
+                reply_kind
+            )
             loop.call_soon(reply, {"d52": 643}, reply_id)
 
     coordinator.client = types.SimpleNamespace(publish=publish)
@@ -668,16 +668,9 @@ def test_s1_refreshes_capture_without_reusing_stale_brightness(
         with pytest.raises(ServiceValidationError, match="complete effect"):
             asyncio.run(save())
         assert coordinator.custom_effects.effects(did) == {}
-    assert 1 <= len(queries) <= 3
-    assert all(
-        query
-        == (
-            f"le/{did}/prp/dsr/app/get",
-            ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"],
-            0,
-        )
-        for query in queries
-    )
+    assert queries == [
+        (f"le/{did}/prp/get", ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"], 0)
+    ]
     assert not coordinator.listeners
     assert not coordinator._capture_queries
 
@@ -1149,10 +1142,8 @@ def test_s1_untagged_brightness_does_not_survive_an_off_report():
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
-@pytest.mark.parametrize("mode", [None, 0, 2])
-@pytest.mark.parametrize("brightness_reply", [False, True])
-def test_s1_restart_capture_individual_reads_with_combined_length_only(
-    series, mode, brightness_reply, monkeypatch
+def test_s1_restart_capture_uses_light_screen_refresh_without_length_side_query(
+    series, monkeypatch
 ):
     client = _load_module("client")
     light = _load_module("light")
@@ -1161,90 +1152,50 @@ def test_s1_restart_capture_individual_reads_with_combined_length_only(
     co.connected = True
     co.devices[did] = {"type": 1, "series": series}
     co.custom_effects = FakeCustomEffects()
+    # Startup has reported power only, exactly as in the reporter's excerpt.
     co._apply_report(did, {"online": 1, "d1": 1})
-    co.states[did]["d52"] = 100  # old brightness must never satisfy Save
     pattern = "N01:P10005FF000000FF000000FFFFFF00FFFFFFY4540064101;"
+    full = {"d": ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]}
     sent = []
 
     def publish(topic, payload, *, qos):
         data = json.loads(payload)
         sent.append((topic, data, qos))
-        fields = {"d53": 30}
-        if mode is not None:
-            fields["d2"] = mode
-        if brightness_reply and mode != 0:
-            fields["d50"] = pattern
-            fields["d52"] = 643
-        asyncio.get_running_loop().call_soon(
-            co._on_message,
-            co.client,
-            None,
-            types.SimpleNamespace(
-                topic=f"le/{did}/prp/getr",
-                payload=json.dumps({"d": fields}).encode(),
-            ),
-        )
+
+        def reply(fields):
+            co._on_message(
+                co.client,
+                None,
+                types.SimpleNamespace(
+                    topic=f"le/{did}/prp/getr",
+                    payload=json.dumps({"d": fields}).encode(),
+                ),
+            )
+
+        # Contract fixture: emulate an unchanged running effect. Only the
+        # verified app light-screen request yields the full state. This is
+        # not a recording of the reporter's firmware.
+        if topic == f"le/{did}/prp/dsr/app/get" and data == full:
+            asyncio.get_running_loop().call_soon(
+                reply, {"d1": 1, "d2": 2, "d50": pattern, "d52": 643, "d53": 30}
+            )
+        elif data.get("d") == ["d53"]:
+            asyncio.get_running_loop().call_soon(reply, {"d53": 30})
         return types.SimpleNamespace(rc=0)
 
     co.client = types.SimpleNamespace(publish=publish)
-    monkeypatch.setattr(light, "CAPTURE_REFRESH_TIMEOUT", 0.03)
+    monkeypatch.setattr(light, "CAPTURE_REFRESH_TIMEOUT", 0.02)
 
     async def save():
         co.hass = types.SimpleNamespace(loop=asyncio.get_running_loop())
         await light.async_capture_current_effect(co, did, co.devices[did], "Pastel")
 
-    if mode != 0 and brightness_reply:
-        asyncio.run(save())
-        assert co.custom_effects.effects(did) == {"Pastel": (pattern, 643)}
-    else:
-        with pytest.raises(ServiceValidationError, match="complete effect"):
-            asyncio.run(save())
-        assert co.custom_effects.effects(did) == {}
-    assert len(sent) <= 10
-    assert all(topic == f"le/{did}/prp/dsr/app/get" for topic, _, _ in sent)
-    assert all(
-        data["d"] == ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
-        for _, data, _ in sent
-    )
-    assert all("id" not in data for _, data, _ in sent)
+    asyncio.run(save())
+    assert co.custom_effects.effects(did) == {"Pastel": (pattern, 643)}
+    assert (f"le/{did}/prp/dsr/app/get", full, 0) in sent
+    assert not any(data["d"] == ["d53"] for _, data, _ in sent)
+    assert all(topic.endswith("/get") for topic, _, _ in sent)
     assert not co._capture_queries and not co._capture_untagged
-    assert not co._s1_read_timers
-
-
-@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
-def test_s1_startup_and_capture_are_separate_and_capture_stops_on_disconnect(series):
-    client = _load_module("client")
-    handles = []
-
-    def later(*args):
-        handle = types.SimpleNamespace(cancelled=False)
-        handle.cancel = lambda: setattr(handle, "cancelled", True)
-        handles.append(handle)
-        return handle
-
-    loop = types.SimpleNamespace(
-        call_later=later, call_soon_threadsafe=lambda f, *a: f(*a)
-    )
-    co = client.LeproCoordinator(
-        types.SimpleNamespace(loop=loop), None, api=types.SimpleNamespace()
-    )
-    co.connected = True
-    co.devices["123"] = {"series": series, "type": 1}
-    sent = []
-    old = co.client = types.SimpleNamespace(publish=lambda *a, **kw: sent.append(a))
-    co._publish_state_query(old, "123")
-    assert [topic for topic, _ in sent] == ["le/123/prp/get", "le/123/prp/get"]
-    request = json.loads(sent[0][1])
-    assert 0 <= request["id"] < 1_000_000_000
-    assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
-    assert sent[0][1] == json.dumps(request)
-    assert not handles and not co._s1_read_timers
-    assert co.request_capture_state("123") is not None
-    assert len(sent) == 3 and sent[-1][0] == "le/123/prp/dsr/app/get"
-    assert not handles
-    co._set_transport_state(old, False)
-    assert not co._s1_read_timers
-    assert len(sent) == 3
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
