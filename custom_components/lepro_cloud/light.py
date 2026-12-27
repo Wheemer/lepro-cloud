@@ -89,8 +89,13 @@ def _current_capture(coordinator: LeproCoordinator, did: str) -> tuple[str, int]
     if (
         not coordinator.device_available(did)
         or not state_is_on(state)
-        or parse_wire_integer(state.get(DP_WORK_MODE)) != WORK_MODE_SCENE
+        or (
+            state.get(DP_WORK_MODE) is not None
+            and parse_wire_integer(state.get(DP_WORK_MODE)) != WORK_MODE_SCENE
+        )
     ):
+        return None
+    if state.get(DP_WORK_MODE) is None and did not in coordinator._capture_untagged:
         return None
     pattern, level = coordinator.capture_reports.get(did, ("", 0))
     # Capture the native frame without applying the E1 editor grammar.
@@ -315,6 +320,14 @@ class LeproCloudLight(LightEntity):
         """Select the reported brightness datapoint for this product family."""
         state = self.coordinator.states.get(self.device_id, {})
         series = product_series(self.device)
+        if (
+            self._work_mode == WORK_MODE_WHITE
+            and not self._uses_pattern_white
+            and ColorMode.COLOR_TEMP in self.supported_color_modes
+        ):
+            # Mixed palettes use d3 for the conventional white tab even when
+            # the same product uses native d50/d52 on its RGB/effect tabs.
+            return DP_BRIGHTNESS
         if (
             self._uses_native_pattern
             or DP_RGBIC_BRIGHTNESS in state
@@ -798,9 +811,13 @@ class LeproCloudLight(LightEntity):
                 dp = active[0]
                 values.update({DP_WORK_MODE: WORK_MODE_SCENE, dp: level(effect=True)})
                 numeric_scene = (active_name, dp, values[dp])
-            elif self._uses_pattern_white and self._work_mode in (
+            elif self._uses_native_pattern and self._work_mode in (
                 WORK_MODE_WHITE,
                 WORK_MODE_COLOR,
+            ) and (
+                self._uses_pattern_white
+                or self._work_mode == WORK_MODE_COLOR
+                or ColorMode.COLOR_TEMP not in self.supported_color_modes
             ):
                 # LightBaseActivity.setBrightness calls rgbicBright(mode=2).
                 # E1/PG1 RGB and white palettes never dim via d3/d4/d5.

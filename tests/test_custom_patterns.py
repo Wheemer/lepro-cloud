@@ -1085,7 +1085,8 @@ def test_ee1_checks_header_and_refuses_e1_white_patterns() -> None:
 
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
-def test_s1_untagged_capture_requires_fresh_confirmation_and_clears_on_change(series):
+@pytest.mark.parametrize("reply_topic", ["getr", "dsr/app/getr"])
+def test_s1_untagged_capture_requires_fresh_confirmation_and_clears_on_change(series, reply_topic):
     client = _load_module("client")
     co = client.LeproCoordinator(None, None, api=types.SimpleNamespace())
     co.connected = True
@@ -1105,7 +1106,7 @@ def test_s1_untagged_capture_requires_fresh_confirmation_and_clears_on_change(se
     assert identifier is not None
     assert co.request_capture_state(did) is None
 
-    def report(fields, topic="dsr/app/getr"):
+    def report(fields, topic=reply_topic):
         co._update_capture_report(did, fields, None, topic)
 
     report({"d50": pattern})

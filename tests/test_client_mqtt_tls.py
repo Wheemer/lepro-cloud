@@ -120,7 +120,7 @@ def test_mqtt_start_uses_app_client_id_and_does_not_block_on_connection() -> Non
     coordinator._stopping = False
 
     coordinator._start_mqtt(
-        {"host": "mqtt.example.invalid", "port": 8883},
+        {"host": "mqtt.lepro.com", "port": 8883},
         {
             "root": "root-ca",
             "cert": "client-cert",
@@ -353,7 +353,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == (4 if series == "BC1" else 3)
+    assert len(mqtt_client.publishes) == 4
     topic, payload, qos = mqtt_client.publishes[0]
     assert topic == "le/123/prp/get"
     assert qos == 0
@@ -373,20 +373,33 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         if series == "BC1"
         else '{"d":["d1"]}'
     )
-    assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+    if series == "BC1":
+        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+    else:
+        assert mqtt_client.publishes[-2] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+        assert mqtt_client.publishes[-1][0] == "le/123/prp/get"
+        assert json.loads(mqtt_client.publishes[-1][1])["d"] == ["d1"]
 
     coordinator._on_message(
         mqtt_client,
         None,
         types.SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d53":30}}'),
     )
-    assert not coordinator.device_available("123")
+    # APK GET replies prove connectivity even if the only reported value is
+    # length. They do not manufacture a switch value.
+    assert coordinator.device_available("123")
+    assert coordinator.states["123"]["d53"] == 30
+    assert "d1" not in coordinator.states["123"]
+    before = len(mqtt_client.publishes)
     coordinator._state_query_retries = 0
     coordinator._retry_missing_state(mqtt_client, 1)
-    assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+    if series == "BC1":
+        # BC1's explicit missing-power recovery policy is unchanged.
+        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+    else:
+        assert len(mqtt_client.publishes) == before
 
-    # A power reply to the read-only probe makes the light available.
-    assert not coordinator.device_available("123")
+    # A later real power reply supplies the actual Off state.
     coordinator._on_message(
         mqtt_client,
         None,
@@ -567,8 +580,9 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
         "le/123/prp/get",
         "le/123/prp/get",
         "le/123/prp/dsr/app/get",
+        "le/123/prp/get",
     ]
-    assert co.client.publishes[-1][1:] == ('{"d":["d1"]}', 0)
+    assert json.loads(co.client.publishes[-1][1])["d"] == ["d1"]
 
 
 @pytest.mark.parametrize("power", [None, 0, 1])
@@ -650,7 +664,8 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     )
     co._probe_unavailable_lights()
     assert co.client.publishes[0] == ("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)
-    assert co.client.publishes[1][0] == "le/103/prp/get"
+    assert json.loads(co.client.publishes[1][1])["d"] == ["d1"]
+    assert co.client.publishes[2][0] == "le/103/prp/get"
     co._on_message(
         co.client,
         None,
@@ -661,7 +676,7 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 3
+    assert len(co.client.publishes) == 4
     assert co.client.publishes[-1][0] == "le/103/prp/get"
 
 
@@ -845,6 +860,87 @@ def test_unanswered_plug_is_retried_during_maintenance_without_optimistic_state(
     assert len(co.client.publishes) == 1
     topic, payload, _ = co.client.publishes[0]
     assert topic == "le/1/prp/get"
-    assert "d1" in json.loads(payload)["d"]
+    assert "d102" in json.loads(payload)["d"]
+    assert "d1" not in json.loads(payload)["d"]
     assert not co.device_available("1")
     assert co.states == {}
+
+
+@pytest.mark.parametrize("host,port", [
+    ("127.0.0.1", 8883), ("localhost", 8883),
+    ("mqtt.lepro.com.attacker.invalid", 8883),
+    ("mqtt.lepro.com", 1883), ("mqtt.lepro.com", True),
+    ("mqtt.lepro.com", 8883.0), ("mqtt.lepro.com", "08883"),
+    ("user@mqtt.lepro.com", 8883), ("mqtt.lepro.com/path", 8883),
+])
+def test_mqtt_refuses_untrusted_endpoint_before_client_creation(host, port):
+    module = _load_client_module()
+    co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    with pytest.raises(module.LeproMqttError) as error:
+        co._start_mqtt({"host": host, "port": port}, {})
+    assert error.value.reason == ("invalid_mqtt_port" if host == "mqtt.lepro.com" else "invalid_mqtt_host")
+
+
+@pytest.mark.parametrize("port", [8883, "8883"])
+def test_mqtt_accepts_lepro_tls_endpoint(port):
+    module = _load_client_module()
+    assert module._validate_mqtt_endpoint({"host": "mqtt-eu.lepro.com", "port": port}) == ("mqtt-eu.lepro.com", 8883)
+
+
+@pytest.mark.parametrize("method,reason", [
+    ("tls_set", "mqtt_tls_setup_failed"),
+    ("connect_async", "mqtt_connection_setup_failed"),
+    ("loop_start", "mqtt_loop_start_failed"),
+])
+def test_mqtt_setup_failure_preserves_stage_and_cleans_up(method, reason, monkeypatch):
+    module = _load_client_module()
+    co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    co.api = types.SimpleNamespace(secret="private-login-secret")
+    def fail(*args, **kwargs):
+        raise OSError("private-endpoint-and-certificate-detail")
+    monkeypatch.setattr(RecordingMqttClient, method, fail)
+    with pytest.raises(module.LeproMqttError) as caught:
+        co._start_mqtt(
+            {"host": "a2e6qc90e2cfr9-ats.iot.us-east-1.amazonaws.com", "port": "8883"},
+            {"root": "root", "cert": "cert", "key": "key", "key_password": "password"},
+        )
+    assert caught.value.reason == reason
+    assert "private" not in str(caught.value)
+    assert co.client is None and co.tmp is None
+    tls = RecordingMqttClient.last_instance.tls_kwargs
+    if tls:
+        assert not Path(tls["keyfile"]).exists()
+
+
+@pytest.mark.parametrize("early", [False, True])
+def test_mqtt_summary_correlates_socket_send_without_payloads(early, caplog):
+    _, co = _subscription_coordinator()
+    co.devices = {"private-device-id": {"series": "S1-30", "type": 1}}
+    co.connected = True
+    co.api.secret = "private-account-secret"
+    did = "private-device-id"
+    with caplog.at_level(logging.DEBUG):
+        co._mqtt_summary_event(did, "subscriptions_acked")
+        if early:
+            co._on_publish(co.client, None, 17, None, None)
+        co._log_read_publish(did, "state", types.SimpleNamespace(mid=17))
+        if not early:
+            co._on_publish(co.client, None, 17, None, None)
+        co._on_message(co.client, None, types.SimpleNamespace(
+            topic=f"le/{did}/prp/getr", payload=b'{"d":{"d53":30}}'
+        ))
+    assert co._mqtt_summaries[did] == {
+        "subscriptions_acked": 1, "reads_queued": 1,
+        "socket_sends": 1, "replies_received": 1,
+    }
+    assert not co.device_available(did)
+    assert "private-device-id" not in caplog.text
+    assert "private-account-secret" not in caplog.text
+    assert "device_receipt=unconfirmed" in caplog.text
+    assert "subscriptions_acked=1 reads_queued=1 socket_sends=1 replies_received=1" in caplog.text
+    co._on_publish(object(), None, 18, None, None)
+    assert co._mqtt_summaries[did]["socket_sends"] == 1
+    co._on_connect(co.client, None, None, 0, None)
+    assert co._mqtt_summaries == {}
+    assert co._mqtt_read_mids == {}
+    assert co._mqtt_early_sends == set()

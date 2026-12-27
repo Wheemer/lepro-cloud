@@ -115,7 +115,7 @@ class RecordingSession:
 def _api(client_module: Any, session: RecordingSession) -> Any:
     api = client_module.LeproApi.__new__(client_module.LeproApi)
     api._session = session
-    api._host = "api.example.invalid"
+    api._host = "api-eu-iot.lepro.com"
     api.token = None
     api.uid = None
     api.secret = None
@@ -140,7 +140,7 @@ def test_login_body_and_headers_use_unix_seconds(monkeypatch: Any) -> None:
     asyncio.run(api.async_login("fake@example.invalid", "fake-password"))
 
     request = session.requests[0]
-    assert request["url"] == "https://api.example.invalid/user/login"
+    assert request["url"] == "https://api-eu-iot.lepro.com/user/login"
     assert request["data"]["timestamp"] == "1720000000"
     assert len(request["data"]["timestamp"]) == 10
     assert request["data"]["mac"].startswith("02:")
@@ -250,7 +250,7 @@ def test_mqtt_setup_failure_cleans_up_certificates_and_is_retryable(
 
     try:
         coordinator._start_mqtt(
-            {"host": "mqtt.example.invalid", "port": 8883},
+            {"host": "mqtt-eu.lepro.com", "port": 8883},
             {
                 "root": "-----BEGIN CERTIFICATE-----\nroot",
                 "cert": "-----BEGIN CERTIFICATE-----\ncert",
@@ -301,7 +301,7 @@ def test_certificate_http_failure_becomes_retryable_api_error() -> None:
     )
 
     try:
-        asyncio.run(api.async_text("https://cert.example.invalid/client.pem"))
+        asyncio.run(api.async_text("https://static.lepro.com/client.pem"))
     except client_module.LeproApiError as err:
         assert str(err) == "Lepro certificate download failed"
     else:
@@ -369,7 +369,7 @@ def test_scene_request_encodes_ids_as_individual_path_segments(
 
     asyncio.run(request_catalogues())
     assert [
-        request["url"].removeprefix("https://api.example.invalid")
+        request["url"].removeprefix("https://api-eu-iot.lepro.com")
         for request in session.requests
     ] == [
         "/v3/scene/list/fid/home%2F%3F/did/strip%23%25/cid/0/limit/6/timestamp/1720000000",
@@ -691,33 +691,16 @@ async def _dummy_certs(_info: Any, _key: str, _password: str) -> dict[str, str]:
     return {}
 
 
-def test_certificate_download_authenticates_only_the_active_api_origin():
-    client_module = _load_client_module()
-    urls = [
-        "https://api.example.invalid/client.pem",
-        "https://cert.example.invalid/client.pem",
-        "http://api.example.invalid/client.pem",
-        "https://api.example.invalid:8443/client.pem",
-        "https://api.example.invalid.attacker.invalid/client.pem",
-    ]
-    session = RecordingSession([FakeResponse("PEM") for _ in urls])
-    api = _api(client_module, session)
-    api.token = "test-token"
-    for url in urls:
-        assert asyncio.run(api.async_text(url)) == "PEM"
-    assert session.requests[0]["headers"]["Authorization"] == "Bearer test-token"
-    assert all(request["headers"] == {} for request in session.requests[1:])
-    assert all(request["allow_redirects"] is False for request in session.requests)
 
 
 def test_certificate_redirect_rechecks_origin_and_never_forwards_token():
     client_module = _load_client_module()
     redirect = FakeResponse("", status=302)
-    redirect.headers = {"Location": "https://cert.example.invalid/client.pem"}
+    redirect.headers = {"Location": "https://static.lepro.com/client.pem"}
     session = RecordingSession([redirect, FakeResponse("PEM")])
     api = _api(client_module, session)
     api.token = "test-token"
-    assert asyncio.run(api.async_text("https://api.example.invalid/cert")) == "PEM"
+    assert asyncio.run(api.async_text("https://api-eu-iot.lepro.com/cert")) == "PEM"
     assert session.requests[0]["headers"]["Authorization"] == "Bearer test-token"
     assert session.requests[1]["headers"] == {}
 
@@ -729,8 +712,8 @@ def test_certificate_same_origin_redirect_retains_authentication():
     session = RecordingSession([redirect, FakeResponse("PEM")])
     api = _api(client_module, session)
     api.token = "test-token"
-    assert asyncio.run(api.async_text("https://api.example.invalid/cert")) == "PEM"
-    assert session.requests[1]["url"] == "https://api.example.invalid/client.pem"
+    assert asyncio.run(api.async_text("https://api-eu-iot.lepro.com/cert")) == "PEM"
+    assert session.requests[1]["url"] == "https://api-eu-iot.lepro.com/client.pem"
     assert session.requests[1]["headers"]["Authorization"] == "Bearer test-token"
 
 
@@ -741,7 +724,7 @@ def test_certificate_redirect_loop_is_bounded():
     session = RecordingSession([redirect] * 6)
     api = _api(client_module, session)
     try:
-        asyncio.run(api.async_text("https://api.example.invalid/cert"))
+        asyncio.run(api.async_text("https://api-eu-iot.lepro.com/cert"))
     except client_module.LeproApiError as err:
         assert str(err) == "Lepro certificate redirect limit exceeded"
     else:
@@ -920,3 +903,175 @@ def test_scene_loader_preserves_valid_records_from_mixed_vendor_page():
     api._request = request
     device = {"did": "strip", "fid": "home"}
     assert asyncio.run(api.async_device_scenes(device)) == [favourite]
+
+
+@pytest.mark.parametrize("url", [
+    "http://api-eu-iot.lepro.com/client.pem",
+    "https://api-eu-iot.lepro.com:8443/client.pem",
+    "https://api-eu-iot.lepro.com.attacker.invalid/client.pem",
+    "https://lepro.com.attacker.invalid/client.pem",
+    "https://127.0.0.1/client.pem",
+    "https://user:password@api-eu-iot.lepro.com/client.pem",
+    "https://api-eu-iot.lepro.com:bad/client.pem",
+    "https://api-eu-iot.lepro.com/client.pem#fragment",
+    "https://-bad.lepro.com/client.pem",
+    "https://a2e6qc90e2cfr9-ats.iot.us-east-1.amazonaws.com/client.pem",
+])
+def test_certificate_refuses_unsafe_destinations_before_request(url):
+    module = _load_client_module()
+    session = RecordingSession([])
+    api = _api(module, session)
+    with pytest.raises(module.LeproApiError):
+        asyncio.run(api.async_text(url))
+    assert session.requests == []
+
+
+def test_certificate_keeps_validated_profile_destination_and_isolates_credentials():
+    module = _load_client_module()
+    session = RecordingSession([FakeResponse("PEM"), FakeResponse("PEM")])
+    api = _api(module, session)
+    api.token = "test-token"
+    for host in ("api-eu-iot.lepro.com", "static.lepro.com"):
+        assert asyncio.run(api.async_text(f"https://{host}/client.pem")) == "PEM"
+    assert session.requests[0]["headers"]["Authorization"] == "Bearer test-token"
+    assert session.requests[0]["headers"]["token"] == "test-token"
+    assert session.requests[1]["headers"] == {}
+    assert [request["url"] for request in session.requests] == [
+        "https://api-eu-iot.lepro.com/client.pem", "https://static.lepro.com/client.pem",
+    ]
+
+
+@pytest.mark.parametrize("location", ["http://static.lepro.com/cert", "https://attacker.invalid/cert", "//127.0.0.1/cert"])
+def test_certificate_refuses_unsafe_redirect_before_following(location):
+    module = _load_client_module()
+    redirect = FakeResponse("", status=302)
+    redirect.headers = {"Location": location}
+    session = RecordingSession([redirect])
+    api = _api(module, session)
+    with pytest.raises(module.LeproApiError):
+        asyncio.run(api.async_text("https://api-eu-iot.lepro.com/cert"))
+    assert len(session.requests) == 1
+
+
+@pytest.mark.parametrize("stage", ["login", "profile", "devices"])
+@pytest.mark.parametrize("code,repeats", [(-900, False), (-900, True), (-203, False)])
+def test_startup_token_retry_is_bounded_and_replaces_rejected_session(stage, code, repeats):
+    from unittest.mock import AsyncMock
+    module = _load_client_module()
+
+    async def run():
+        calls = []
+        attempts = 0
+        co = module.LeproCoordinator.__new__(module.LeproCoordinator)
+        co.entry = types.SimpleNamespace(data={"username": "user", "password": "password"})
+        co._stopping = False
+        co.api = types.SimpleNamespace(token=None, secret=None, uid=None, region="europe")
+        async def login(username, password):
+            nonlocal attempts
+            assert co.api.token is None and co.api.secret is None and co.api.uid is None
+            attempts += 1
+            calls.append("login")
+            if stage == "login" and (attempts == 1 or repeats):
+                raise module.LeproAuthError("private", code=code, http_status=401)
+            co.api.token = f"token-{attempts}"
+            co.api.secret = f"secret-{attempts}"
+            co.api.uid = "uid"
+        async def read(which):
+            calls.append(which)
+            if which == stage and (attempts == 1 or repeats):
+                raise module.LeproAuthError("private", code=code, http_status=401)
+            if which == "devices":
+                return []
+            return {"mqtt": {"host": "mqtt.lepro.com", "port": 8883, "root": "root", "cert": "cert"}}
+        co.api.async_login = login
+        co.api.async_profile = lambda: read("profile")
+        co.api.async_devices = lambda: read("devices")
+        co._load_product_configs = AsyncMock()
+        co._load_device_scenes = AsyncMock()
+        co._resolve_certs = AsyncMock(return_value={})
+        co._async_start_mqtt = AsyncMock()
+        co._maintain_session = AsyncMock()
+        co.hass = types.SimpleNamespace(
+            async_add_executor_job=AsyncMock(return_value="key"),
+            async_create_background_task=lambda coro, name: asyncio.create_task(coro),
+        )
+        if code == -900 and not repeats:
+            await co.async_start()
+            assert attempts == 2
+            co._async_start_mqtt.assert_awaited_once()
+            assert co._mqtt_secret == "secret-2"
+            await co._maintenance_task
+        else:
+            with pytest.raises(module.LeproAuthError):
+                await co.async_start()
+            assert attempts == (2 if code == -900 else 1)
+            co._async_start_mqtt.assert_not_awaited()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("source", ["api-na-iot.lepro.com", "static.lepro.com"])
+def test_certificate_regional_routing_preserves_encoded_path_and_query(source):
+    module = _load_client_module()
+    session = RecordingSession([FakeResponse("PEM")])
+    api = _api(module, session)
+    api.token = "test-token"
+    assert asyncio.run(api.async_text(
+        f"https://{source}/certs/a%2Fb.pem?signature=a%2Bb&version=2"
+    )) == "PEM"
+    request = session.requests[0]
+    assert request["url"] == (
+        f"https://{source}/certs/a%2Fb.pem?signature=a%2Bb&version=2"
+    )
+    if source == "api-eu-iot.lepro.com":
+        assert request["headers"]["Authorization"] == "Bearer test-token"
+    else:
+        assert request["headers"] == {}
+
+
+@pytest.mark.parametrize("reference", ["/certs/client.pem", "certs/client.pem", "//static.lepro.com/certs/client.pem", "HTTPS://static.lepro.com/certs/client.pem"])
+def test_certificate_retrofit_references_use_regional_https(reference):
+    module = _load_client_module()
+    session = RecordingSession([FakeResponse("PEM")])
+    api = _api(module, session)
+    api.token = "fixture-token"
+    assert asyncio.run(api.async_text(reference)) == "PEM"
+    from urllib.parse import urlsplit
+    request = session.requests[0]
+    expected_host = urlsplit(reference).hostname or "api-eu-iot.lepro.com"
+    assert urlsplit(request["url"]).hostname == expected_host
+    assert urlsplit(request["url"]).path == "/certs/client.pem"
+    if expected_host == "api-eu-iot.lepro.com":
+        assert request["headers"]["Authorization"] == "Bearer fixture-token"
+    else:
+        assert request["headers"] == {}
+
+
+@pytest.mark.parametrize("reference", ["//attacker.invalid/cert.pem", "//user:password@static.lepro.com/cert.pem", "/cert.pem#fragment"])
+def test_relative_certificate_reference_cannot_bypass_host_or_fragment_checks(reference):
+    module = _load_client_module()
+    session = RecordingSession([])
+    api = _api(module, session)
+    with pytest.raises(module.LeproApiError):
+        asyncio.run(api.async_text(reference))
+    assert session.requests == []
+
+
+def test_certificate_same_url_is_refetched_instead_of_cached():
+    module = _load_client_module()
+    calls = []
+
+    class Api:
+        async def async_text(self, url):
+            calls.append(url)
+            return "-----BEGIN CERTIFICATE-----\n" + str(len(calls))
+
+    coordinator = module.LeproCoordinator.__new__(module.LeproCoordinator)
+    coordinator.api = Api()
+
+    async def fetch_twice():
+        first = await coordinator._resolve_cert_text("https://static.lepro.com/cert.pem")
+        second = await coordinator._resolve_cert_text("https://static.lepro.com/cert.pem")
+        assert first != second
+
+    asyncio.run(fetch_twice())
+    assert len(calls) == 2
