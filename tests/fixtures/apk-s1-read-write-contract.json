@@ -1,0 +1,21 @@
+{
+  "apk_version": "1.0.9.270",
+  "sources": {
+    "iotCore/mqtt/model/MqttDpDataKt.java": "7bff98bc53c2daa38682102eec1bd0fbe1ac446cea4f9b9a46196c07ccd6d487",
+    "iotCore/mqtt/MqttConnectionPool.java": "1e1ec37daab6c8522f8cf625c90fa9c0e061c7a0a5e9581d9fe66d1cab296b70",
+    "iotCore/AIotUtils.java": "aa2855d3b688431aaf05882f1e7b63aff4cd4cda46e5858d000f02defd75756f",
+    "iotCore/mqtt/model/DpSwitchLedValue.java": "62f364828a1e4c84f1ecfe9e28ce9ba283a1a4f36e548f5f521f020ff5f28252"
+  },
+  "get_online": "{\"d\":[\"d1\"]}",
+  "search_device": "{\"d\":[\"d1\",\"d2\",\"d3\",\"d4\",\"d5\",\"d50\",\"d52\",\"d53\"]}",
+  "pool_state": [
+    "online",
+    "d1",
+    "d2",
+    "d3",
+    "d4",
+    "d5",
+    "d50",
+    "d52"
+  ]
+}

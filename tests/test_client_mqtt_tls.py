@@ -353,7 +353,6 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/setr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    assert len(mqtt_client.publishes) == 4
     topic, payload, qos = mqtt_client.publishes[0]
     assert topic == "le/123/prp/get"
     assert qos == 0
@@ -364,21 +363,20 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         if series == "BC1"
         else ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
     )
-    if series != "BC1":
-        assert json.loads(mqtt_client.publishes[1][1])["d"] == ["d53"]
-    else:
-        assert mqtt_client.publishes[1] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
-    expected_probe = (
-        '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}'
-        if series == "BC1"
-        else '{"d":["d1"]}'
-    )
     if series == "BC1":
-        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+        assert len(mqtt_client.publishes) == 4
+        assert mqtt_client.publishes[1] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
+        assert mqtt_client.publishes[-1] == (
+            "le/123/prp/dsr/app/get",
+            '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
+            0,
+        )
     else:
-        assert mqtt_client.publishes[-2] == ("le/123/prp/dsr/app/get", expected_probe, 0)
-        assert mqtt_client.publishes[-1][0] == "le/123/prp/get"
-        assert json.loads(mqtt_client.publishes[-1][1])["d"] == ["d1"]
+        # LightBaseActivity.initView calls getOnline. Without a reported
+        # control value the APK does not send searchDevice or getDeviceLength.
+        assert mqtt_client.publishes[1:] == [
+            ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
+        ]
 
     coordinator._on_message(
         mqtt_client,
@@ -395,7 +393,7 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     coordinator._retry_missing_state(mqtt_client, 1)
     if series == "BC1":
         # BC1's explicit missing-power recovery policy is unchanged.
-        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", expected_probe, 0)
+        assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}', 0)
     else:
         assert len(mqtt_client.publishes) == before
 
@@ -578,11 +576,12 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
     co._expire_command(1)
     assert [topic for topic, _, _ in co.client.publishes] == [
         "le/123/prp/get",
-        "le/123/prp/get",
         "le/123/prp/dsr/app/get",
-        "le/123/prp/get",
     ]
-    assert json.loads(co.client.publishes[-1][1])["d"] == ["d1"]
+    assert json.loads(co.client.publishes[0][1])["d"] == [
+        "online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"
+    ]
+    assert co.client.publishes[1][1] == '{"d":["d1"]}'
 
 
 @pytest.mark.parametrize("power", [None, 0, 1])
@@ -664,8 +663,7 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     )
     co._probe_unavailable_lights()
     assert co.client.publishes[0] == ("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)
-    assert json.loads(co.client.publishes[1][1])["d"] == ["d1"]
-    assert co.client.publishes[2][0] == "le/103/prp/get"
+    assert co.client.publishes[1][0] == "le/103/prp/get"
     co._on_message(
         co.client,
         None,
@@ -676,7 +674,7 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 4
+    assert len(co.client.publishes) == 3
     assert co.client.publishes[-1][0] == "le/103/prp/get"
 
 
