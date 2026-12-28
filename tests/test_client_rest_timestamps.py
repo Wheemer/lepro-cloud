@@ -926,7 +926,7 @@ def test_certificate_refuses_unsafe_destinations_before_request(url):
     assert session.requests == []
 
 
-def test_certificate_keeps_validated_profile_destination_and_isolates_credentials():
+def test_certificate_routes_validated_profile_reference_to_account_origin():
     module = _load_client_module()
     session = RecordingSession([FakeResponse("PEM"), FakeResponse("PEM")])
     api = _api(module, session)
@@ -935,9 +935,9 @@ def test_certificate_keeps_validated_profile_destination_and_isolates_credential
         assert asyncio.run(api.async_text(f"https://{host}/client.pem")) == "PEM"
     assert session.requests[0]["headers"]["Authorization"] == "Bearer test-token"
     assert session.requests[0]["headers"]["token"] == "test-token"
-    assert session.requests[1]["headers"] == {}
+    assert session.requests[1]["headers"]["Authorization"] == "Bearer test-token"
     assert [request["url"] for request in session.requests] == [
-        "https://api-eu-iot.lepro.com/client.pem", "https://static.lepro.com/client.pem",
+        "https://api-eu-iot.lepro.com/client.pem", "https://api-eu-iot.lepro.com/client.pem",
     ]
 
 
@@ -1020,12 +1020,9 @@ def test_certificate_regional_routing_preserves_encoded_path_and_query(source):
     )) == "PEM"
     request = session.requests[0]
     assert request["url"] == (
-        f"https://{source}/certs/a%2Fb.pem?signature=a%2Bb&version=2"
+        "https://api-eu-iot.lepro.com/certs/a%2Fb.pem?signature=a%2Bb&version=2"
     )
-    if source == "api-eu-iot.lepro.com":
-        assert request["headers"]["Authorization"] == "Bearer test-token"
-    else:
-        assert request["headers"] == {}
+    assert request["headers"]["Authorization"] == "Bearer test-token"
 
 
 @pytest.mark.parametrize("reference", ["/certs/client.pem", "certs/client.pem", "//static.lepro.com/certs/client.pem", "HTTPS://static.lepro.com/certs/client.pem"])
@@ -1037,7 +1034,7 @@ def test_certificate_retrofit_references_use_regional_https(reference):
     assert asyncio.run(api.async_text(reference)) == "PEM"
     from urllib.parse import urlsplit
     request = session.requests[0]
-    expected_host = urlsplit(reference).hostname or "api-eu-iot.lepro.com"
+    expected_host = "api-eu-iot.lepro.com"
     assert urlsplit(request["url"]).hostname == expected_host
     assert urlsplit(request["url"]).path == "/certs/client.pem"
     if expected_host == "api-eu-iot.lepro.com":

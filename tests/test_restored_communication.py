@@ -33,8 +33,11 @@ def test_synchronous_subacks_wait_for_all_reply_routes(series):
     co._on_connect(broker, None, None, 0, None)
     assert len(broker.subscriptions) == 4
     assert not co._pending_device_subscriptions
-    assert any(topic == "le/123/prp/get" and json.loads(payload)["d"] == ["d1"]
-               for topic, payload, _ in broker.publishes)
+    assert ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0) in broker.publishes
+    assert not any(
+        topic == "le/123/prp/get" and json.loads(payload)["d"] in (["d1"], ["d53"])
+        for topic, payload, _ in broker.publishes
+    )
     assert co._mqtt_summaries["123"]["subscriptions_acked"] == 4
 
 

@@ -396,6 +396,65 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(self.co.device_available("123"))
         self.assertFalse(self.broker.messages)
 
+    async def test_certificate_reference_uses_regional_account_client_over_https(self):
+        import datetime
+        import socket
+        import ssl
+
+        from aiohttp import ClientSession, TCPConnector, web
+        from aiohttp.abc import AbstractResolver
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        now = datetime.datetime.now(datetime.UTC)
+        def cert(name, hosts=()):
+            subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+            builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+                .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=1)))
+            if hosts:
+                builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(host) for host in hosts]), critical=False)
+            return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM).decode()
+        tls_pem = cert("fixture-server", ("api-eu-iot.lepro.com", "static.lepro.com"))
+        regional_pem, static_pem = cert("regional-account-fixture"), cert("static-host-fixture")
+        root = Path(self.hass.config.config_dir)
+        (root / "regional-http.pem").write_text(tls_pem)
+        (root / "regional-http.key").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(root / "regional-http.pem", root / "regional-http.key")
+        seen = []
+        async def certificate(request):
+            seen.append((request.host, request.raw_path, request.headers.get("Authorization")))
+            return web.Response(text=regional_pem if request.host == "api-eu-iot.lepro.com" else static_pem)
+        class LoopbackResolver(AbstractResolver):
+            async def resolve(self, host, port=0, family=socket.AF_INET):
+                return [{"hostname": host, "host": "127.0.0.1", "port": port,
+                         "family": socket.AF_INET, "proto": 0, "flags": 0}]
+            async def close(self):
+                pass
+        app = web.Application()
+        app.router.add_get("/client.pem", certificate)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", 443, ssl_context=context).start()
+            trust = ssl.create_default_context(cafile=str(root / "regional-http.pem"))
+            async with ClientSession(connector=TCPConnector(ssl=trust, resolver=LoopbackResolver())) as session:
+                api = client.LeproApi.__new__(client.LeproApi)
+                api._host = "api-eu-iot.lepro.com"
+                api._session = session
+                api.token = "fixture-token"
+                result = await api.async_text("https://static.lepro.com/client.pem?version=1")
+                certificate = x509.load_pem_x509_certificate(result.encode())
+                self.assertEqual(certificate.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value, "regional-account-fixture")
+                self.assertEqual(seen, [("api-eu-iot.lepro.com", "/client.pem?version=1", "Bearer fixture-token")])
+        finally:
+            await runner.cleanup()
+
     async def test_certificate_http_endpoint_requires_app_authentication(self):
         import datetime
         import ipaddress
@@ -752,6 +811,8 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             return bytes([0x30, *encoded]) + body
 
         reported = {"d1": 1, "d2": 0, "d3": 500}
+        quiet_reads = getattr(self, "_quiet_s1_reads", False)
+        user_set_seen = []
 
         async def broker(reader, writer):
             tasks.add(asyncio.current_task())
@@ -787,6 +848,10 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                         data = json.loads(body[2 + length :])
                         packets.append((topic, data))
                         if topic.endswith("/get"):
+                            if quiet_reads:
+                                # Test-controlled silence is not a model of vendor wakeup.
+                                # Reads stay unanswered so recovery depends on the report.
+                                continue
                             if "d6" in data.get("d", []):
                                 # The APK's bulb GET omits scene writes. A strict
                                 # device can reject an unsupported GET datapoint.
@@ -803,6 +868,12 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                             )
                         elif topic.endswith("/set"):
                             reported.update(data["d"])
+                            if quiet_reads:
+                                user_set_seen.append(data)
+                                # Deliberately inject rpt instead of a command ACK.
+                                writer.write(frame(topic.removesuffix("/set") + "/rpt", {"d": {"d1": data["d"]["d1"]}}))
+                                await writer.drain()
+                                continue
                             writer.write(
                                 frame(
                                     topic + "r",
@@ -827,7 +898,16 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
 
         await self.co._stop_transport()
         count = getattr(self, "_pool_test_devices", 1)
-        self.co.devices = {str(123 + index): {"did": str(123 + index), "type": 1, "series": "B1"} for index in range(count)}
+        series = getattr(self, "_socket_test_series", "B1")
+        self.co.devices = {
+            str(123 + index): {
+                "did": str(123 + index),
+                "type": 1,
+                "series": series,
+                **({"control": 3} if str(series).startswith("S1-") else {}),
+            }
+            for index in range(count)
+        }
         self.co.api.secret = "fixture-secret"
         try:
             # Only this offline fixture permits loopback and its ephemeral port.
@@ -845,17 +925,39 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                         "key_password": "fixture",
                     },
                 )
-            await until(lambda: all(self.co.device_available(did) for did in self.co.devices))
-            self.assertTrue(packets)
-            self.assertTrue(all(topic.endswith("/get") for topic, _ in packets))
-            await self.hass.async_add_executor_job(self.co.command, "123", {"d1": 0})
-            await until(lambda: self.co.states["123"].get("d1") == 0)
-            self.assertFalse(self.co._pending_commands)
-            connections[0].close()
-            await until(lambda: not self.co.connected)
-            await until(
-                lambda: len(connections) > (2 if count > 10 else 1) and all(self.co.device_available(did) for did in self.co.devices)
-            )
+            if quiet_reads:
+                await until(lambda: len(packets) >= 3)
+                self.assertFalse(self.co.device_available("123"))
+                self.assertNotIn("123", self.co.states)
+                await self.hass.async_add_executor_job(self.co.command, "123", {"d1": 1})
+                await until(lambda: self.co.states.get("123", {}).get("d1") == 1)
+                self.assertTrue(self.co.device_available("123"))
+                self.assertEqual(len(self.co._pending_commands), 1)
+                identifier = next(iter(self.co._pending_commands))
+                before = len(packets)
+                self.co._expire_command(identifier)
+                await until(lambda: len(packets) > before)
+                self.assertEqual(packets[-1][0], "le/123/prp/get")
+                self.assertEqual(
+                    packets[-1][1]["d"],
+                    ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"],
+                )
+                self.assertEqual(self.co.states["123"]["d1"], 1)
+                self.assertTrue(self.co.device_available("123"))
+                self.assertEqual(len(user_set_seen), 1)
+                self.assertEqual(sum(topic.endswith("/set") for topic, _ in packets), 1)
+            else:
+                await until(lambda: all(self.co.device_available(did) for did in self.co.devices))
+                self.assertTrue(packets)
+                self.assertTrue(all(topic.endswith("/get") for topic, _ in packets))
+                await self.hass.async_add_executor_job(self.co.command, "123", {"d1": 0})
+                await until(lambda: self.co.states["123"].get("d1") == 0)
+                self.assertFalse(self.co._pending_commands)
+                connections[0].close()
+                await until(lambda: not self.co.connected)
+                await until(
+                    lambda: len(connections) > (2 if count > 10 else 1) and all(self.co.device_available(did) for did in self.co.devices)
+                )
             await self.co.async_stop()
             self.assertIsNone(self.co.client)
             self.assertIsNone(self.co.tmp)
@@ -869,9 +971,62 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def test_real_paho_s1_5_unsolicited_recovery_while_reads_remain_partial(self):
+        self._quiet_s1_reads = True
+        self._socket_test_series = "S1-5"
+        await self.test_real_paho_mutual_tls_query_command_reconnect_and_shutdown()
+
+    async def test_real_paho_s1_30_unsolicited_recovery_while_reads_remain_partial(self):
+        self._quiet_s1_reads = True
+        self._socket_test_series = "S1-30"
+        await self.test_real_paho_mutual_tls_query_command_reconnect_and_shutdown()
+
     async def test_real_paho_pool_routes_eleven_devices_and_recovers_one_connection(self):
         self._pool_test_devices = 11
         await self.test_real_paho_mutual_tls_query_command_reconnect_and_shutdown()
+
+    async def test_s1_user_power_report_recovers_without_matching_command_ack(self):
+        class ReceiptBroker(Broker):
+            def publish(self, topic, payload, qos=0):
+                super().publish(topic, payload, qos)
+                return SimpleNamespace(rc=0, mid=len(self.messages))
+
+        self.broker = ReceiptBroker()
+        self.co.client = self.broker
+        for series in ("S1-5", "S1-30"):
+            for power in (0, 1):
+                self.broker.messages.clear()
+                self.co.devices = {"123": {"did": "123", "type": 1, "series": series, "_color_picker": "diy2"}}
+                self.co.states.clear()
+                self.co._fresh.clear()
+                self.co._pending_commands.clear()
+                self.co._query_device("123")
+                self.co._probe_online("123")
+                entity = light.LeproCloudLight(self.co, "123", self.co.devices["123"])
+                entity.hass = self.hass
+                self.assertFalse(entity.available)
+                self.assertIsNone(entity.is_on)
+                self.assertTrue(all(topic.endswith("/get") for topic, _ in self.broker.messages))
+                if power:
+                    await entity.async_turn_on()
+                else:
+                    await entity.async_turn_off()
+                await asyncio.sleep(0)
+                topic, packet = self.broker.messages[-1]
+                self.assertEqual(topic, "le/123/prp/set")
+                self.assertEqual(packet["d"], {"d1": power})
+                self.assertFalse(entity.available)
+                self.assertIsNone(entity.is_on)
+                self.assertIn(packet["id"], self.co._pending_commands)
+                await self.report("123", {"d1": power}, suffix="rpt")
+                self.assertTrue(entity.available)
+                self.assertEqual(entity.is_on, bool(power))
+                self.assertIn(packet["id"], self.co._pending_commands)
+                await self.report("123", {"d53": 30}, suffix="getr")
+                self.co._expire_command(packet["id"])
+                self.assertTrue(entity.available)
+                self.assertEqual(entity.is_on, bool(power))
+                self.assertEqual(sum(topic.endswith("/set") for topic, _ in self.broker.messages), 1)
 
     async def test_low_tv_brightness_and_white_readback_use_the_correct_fields(self):
         entity = light.LeproCloudLight(self.co, "lamp", {"type": 1, "series": "STV1"})
@@ -2559,6 +2714,59 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         await entity_registry.async_load(hass)
         await async_setup_component(hass, "homeassistant", {})
         return hass
+
+    async def test_s1_core_light_service_does_not_send_to_unavailable_entity(self):
+        from homeassistant.exceptions import HomeAssistantError
+
+        hass = await self._prepare_platforms()
+        kwargs = {
+            "domain": "lepro_cloud", "title": "Audit", "data": self.entry.data,
+            "options": {}, "source": "user", "unique_id": self.entry.unique_id,
+            "version": 1, "minor_version": 1, "discovery_keys": MappingProxyType({}),
+            "subentries_data": [],
+        }
+        entry = ConfigEntry(**{k: v for k, v in kwargs.items() if k in inspect.signature(ConfigEntry).parameters})
+
+        class ReceiptBroker(Broker):
+            def publish(self, topic, payload, qos=0):
+                super().publish(topic, payload, qos)
+                return SimpleNamespace(rc=0, mid=len(self.messages))
+
+        async def start(co):
+            co.devices = {"123": {"did": "123", "type": 1, "series": "S1-30", "_color_picker": "diy2", "name": "Audit Strip"}}
+            co.client = ReceiptBroker()
+            co.connected = True
+            co._fresh.clear()
+            co.states.clear()
+
+        with patch.object(client.LeproCoordinator, "async_start", start):
+            await hass.config_entries.async_add(entry)
+            await hass.async_block_till_done()
+            co = entry.runtime_data
+            registry = entity_registry.async_get(hass)
+            entity_id = next(e.entity_id for e in registry.entities.values() if e.config_entry_id == entry.entry_id and e.domain == "light")
+            self.assertEqual(hass.states.get(entity_id).state, "unavailable")
+            try:
+                await hass.services.async_call("light", "turn_on", {"entity_id": entity_id}, blocking=True)
+            except HomeAssistantError:
+                pass
+            self.assertFalse(co.client.messages)
+            # A length-only GET proves connectivity but not power. It should
+            # allow an explicit user command through HA's availability gate.
+            co._on_message(co.client, None, SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d53":30}}'))
+            await hass.async_block_till_done()
+            self.assertEqual(hass.states.get(entity_id).state, "unknown")
+            self.assertNotIn("d1", co.states["123"])
+            await hass.services.async_call("light", "turn_on", {"entity_id": entity_id}, blocking=True)
+            self.assertEqual(co.client.messages[-1][1]["d"], {"d1": 1})
+            self.assertEqual(hass.states.get(entity_id).state, "unknown")
+            co._on_message(co.client, None, SimpleNamespace(topic="le/123/prp/rpt", payload=b'{"d":{"d1":0}}'))
+            await hass.async_block_till_done()
+            self.assertEqual(hass.states.get(entity_id).state, "off")
+            await hass.services.async_call("light", "turn_on", {"entity_id": entity_id}, blocking=True)
+            self.assertEqual(co.client.messages[-1][1]["d"], {"d1": 1})
+            self.assertEqual(hass.states.get(entity_id).state, "off")
+            await hass.config_entries.async_unload(entry.entry_id)
 
     async def test_real_platform_setup_unload_reload_and_registry_cleanup(self):
         hass = await self._prepare_platforms()

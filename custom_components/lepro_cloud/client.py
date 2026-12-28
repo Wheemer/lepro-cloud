@@ -694,6 +694,19 @@ class LeproApi:
                             "Lepro certificate destination is not permitted",
                             reason="invalid_certificate_url",
                         )
+                    if hop == 0:
+                        # RemoteDataSource.download uses DeviceApi on the normal
+                        # KotlinServiceGenerator. Its HttpBaseUrlInterceptor
+                        # routes the initial @Url through the account API host.
+                        # Validate the supplied reference first; redirects are
+                        # then followed with origin-scoped credentials below.
+                        if not _trusted_lepro_host(self._host):
+                            raise LeproApiError(
+                                "Lepro certificate account destination is not permitted",
+                                reason="invalid_certificate_url",
+                            )
+                        url = urlunsplit(("https", self._host, parsed.path, parsed.query, ""))
+                        parsed = urlsplit(url)
                     trusted = (
                         parsed.scheme == "https"
                         and parsed.hostname == self._host
@@ -2270,11 +2283,17 @@ class LeproCoordinator:
             # The APK's ordinary bulb status request omits d6. Query scene
             # data separately so strict firmware can still return basic state.
             optional = {"d6"}
-            # The APK connection pool leaves length out of the S1 startup
-            # request. Ask for it separately so a strict strip can reply.
-            if product_series(self.devices[did]).startswith("S1-"):
-                optional.add("d53")
-            standard = tuple(dp for dp in datapoints if dp not in optional)
+            # MqttConnectionPool.searchStatus omits d53 for S1. Keep that
+            # pool GET unchanged; length is read later on the APK search path.
+            standard = tuple(
+                dp
+                for dp in datapoints
+                if dp not in optional
+                and not (
+                    dp == "d53"
+                    and product_series(self.devices[did]).startswith("S1-")
+                )
+            )
             payload = make_get_payload(standard)
             if capture_id is not None:
                 payload["id"] = capture_id
@@ -2430,9 +2449,18 @@ class LeproCoordinator:
         if did in getattr(self, "_pending_device_subscriptions", {}):
             return
         self._publish_online_probe(did, ["d1"])
-        if product_series(self.devices.get(did, {})).startswith("S1-"):
-            self._publish_optional_state_query(self.client, did, "d1")
-        if product_series(self.devices.get(did, {})) == "BC1":
+        device = self.devices.get(did, {})
+        series = product_series(device)
+        control = parse_wire_integer(device.get("control"))
+        # DiyBaseFragment.getDeviceLength runs for detect-light series when
+        # control is 2 or 3. S1-5 through S1-30 are absent from that list;
+        # S1-PRO lengths use AIotUtils.getDeviceLength on the search topic.
+        if series.startswith("S1-PRO-") and control in (2, 3):
+            self._publish_online_probe(did, ["d1", "d53"])
+        # LightBaseActivity sends AIotUtils.searchDevice for control 3.
+        if series.startswith("S1-") and control == 3:
+            self._publish_capture_refresh(self.client, did)
+        if series == "BC1":
             self._publish_power_query(did)
             self._publish_online_probe(
                 did, ["d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
