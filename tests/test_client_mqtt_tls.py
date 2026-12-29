@@ -777,7 +777,7 @@ def test_startup_waits_for_each_devices_complete_subscription_grant():
     assert co.client.publishes == []
     assert co.client.subscriptions
     assert all(
-        topic.startswith("le/1/") or topic.startswith("le/2/")
+        topic.startswith(("le/1/", "le/2/"))
         for topic, _ in co.client.subscriptions
     )
     mids = sorted(co._pending_device_subscriptions["1"])
