@@ -39,9 +39,14 @@ RUN_ID = str(time.time_ns())
 
 
 def _confirm_subscriptions(coordinator):
-    """Deliver successful broker grants for existing connection fixtures."""
+    """Run the APK pool connect steps, then deliver broker grants."""
+    client = coordinator.client
+    for did, device in list(getattr(coordinator, "devices", {}).items()):
+        if coordinator._uses_pool_connect(device):
+            coordinator._run_pool_start(client, did)
+            coordinator._subscribe_device(client, did)
     for mid in list(getattr(coordinator, "_subscription_devices", {})):
-        coordinator._on_subscribe(coordinator.client, None, mid, [0], None)
+        coordinator._on_subscribe(client, None, mid, [0], None)
 
 
 class Broker:

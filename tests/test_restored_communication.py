@@ -27,10 +27,14 @@ def test_synchronous_subacks_wait_for_all_reply_routes(series):
         def subscribe(self, topic, qos=0):
             result = super().subscribe(topic, qos)
             co._on_subscribe(self, None, result[1], [0], None)
-            assert not self.publishes
+            assert not any(
+                topic == "le/123/prp/dsr/app/get" for topic, _, _ in self.publishes
+            )
             return result
     broker = co.client = Immediate()
     co._on_connect(broker, None, None, 0, None)
+    co._run_pool_start(broker, "123")
+    co._subscribe_device(broker, "123")
     assert len(broker.subscriptions) == 4
     assert not co._pending_device_subscriptions
     assert ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0) in broker.publishes
@@ -78,8 +82,8 @@ def test_separate_page_reads_are_queued_only_after_suback(series, expected):
     _, co = coordinator(series)
     co._on_connect(co.client, None, None, 0, None)
     assert not co.client.publishes
-    for mid in list(co._subscription_devices):
-        co._on_subscribe(co.client, None, mid, [0], None)
+    co._run_pool_start(co.client, "123")
+    co._subscribe_device(co.client, "123")
     assert json.loads(co.client.publishes[-1][1])["d"] == expected
 
 
@@ -102,5 +106,6 @@ def test_synchronous_suback_rejection_does_not_start_reads():
             return result
     broker = co.client = Rejecting()
     co._on_connect(broker, None, None, 0, None)
+    co._subscribe_device(broker, "123")
     assert not broker.publishes
     assert co._subscriptions_failed

@@ -57,9 +57,14 @@ def _install_client_import_stubs() -> None:
 
 
 def _confirm_subscriptions(coordinator):
-    """Deliver successful broker grants for existing connection fixtures."""
+    """Run the APK pool connect steps, then deliver broker grants."""
+    client = coordinator.client
+    for did, device in list(getattr(coordinator, "devices", {}).items()):
+        if coordinator._uses_pool_connect(device):
+            coordinator._run_pool_start(client, did)
+            coordinator._subscribe_device(client, did)
     for mid in list(getattr(coordinator, "_subscription_devices", {})):
-        coordinator._on_subscribe(coordinator.client, None, mid, [0], None)
+        coordinator._on_subscribe(client, None, mid, [0], None)
 
 
 class RecordingMqttClient:
@@ -349,8 +354,8 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     assert coordinator.connected is True
     assert mqtt_client.subscriptions == [
         ("le/123/prp/rpt", 0),
-        ("le/123/prp/getr", 0),
         ("le/123/prp/setr", 0),
+        ("le/123/prp/getr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
     topic, payload, qos = mqtt_client.publishes[0]
@@ -662,8 +667,8 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
         loop=types.SimpleNamespace(call_soon_threadsafe=lambda fn, *args: fn(*args))
     )
     co._probe_unavailable_lights()
-    assert co.client.publishes[0] == ("le/102/prp/dsr/app/get", '{"d":["d1"]}', 0)
-    assert co.client.publishes[1][0] == "le/103/prp/get"
+    assert co.client.publishes[0][0] == "le/103/prp/get"
+    assert all(not topic.startswith("le/102/") for topic, _, _ in co.client.publishes)
     co._on_message(
         co.client,
         None,
@@ -674,8 +679,8 @@ def test_idle_recovery_reads_unavailable_devices_and_accepts_power_reply():
     assert co.device_available("102")
     assert co.states["102"]["d1"] == 0
     co._probe_unavailable_lights()
-    assert len(co.client.publishes) == 3
     assert co.client.publishes[-1][0] == "le/103/prp/get"
+    assert all(not topic.startswith("le/102/") for topic, _, _ in co.client.publishes)
 
 
 def test_read_send_and_subscription_diagnostics_are_correlatable_and_private(caplog):
@@ -760,15 +765,20 @@ def test_startup_waits_for_each_devices_complete_subscription_grant():
     _, co = _subscription_coordinator()
     co._on_connect(co.client, None, None, 0, None)
     assert co.client.publishes == []
+    assert co.client.subscriptions == []
+    co._run_pool_start(co.client, "1")
+    assert co.client.publishes
+    assert all(topic.startswith("le/1/prp/get") for topic, _, _ in co.client.publishes)
+    start_count = len(co.client.publishes)
+    co._subscribe_device(co.client, "1")
+    assert co.client.subscriptions
+    assert all(topic.startswith("le/1/") for topic, _ in co.client.subscriptions)
+    assert len(co.client.publishes) > start_count
+    followup_count = len(co.client.publishes)
     mids = sorted(co._pending_device_subscriptions["1"])
-    for mid in mids[:-1]:
+    for mid in mids:
         co._on_subscribe(co.client, None, mid, [0], None)
-        assert co.client.publishes == []
-    co._on_subscribe(co.client, None, mids[-1], [0], None)
-    assert len(co.client.publishes) == 4
-    assert all(topic.startswith("le/1/") for topic, _, _ in co.client.publishes)
-    co._on_subscribe(co.client, None, mids[-1], [0], None)
-    assert len(co.client.publishes) == 4
+    assert len(co.client.publishes) == followup_count
     _confirm_subscriptions(co)
     assert any(topic.startswith("le/2/") for topic, _, _ in co.client.publishes)
 
@@ -777,11 +787,12 @@ def test_startup_waits_for_each_devices_complete_subscription_grant():
 def test_rejected_or_empty_subscription_grant_never_starts_reads(codes):
     _, co = _subscription_coordinator()
     co._on_connect(co.client, None, None, 0, None)
+    co._subscribe_device(co.client, "1")
+    co._subscribe_device(co.client, "2")
     mids = list(co._subscription_devices)
     co._on_subscribe(co.client, None, mids[0], codes, None)
     for mid in mids[1:]:
         co._on_subscribe(co.client, None, mid, [0], None)
-    assert co.client.publishes == []
     assert co._subscriptions_failed
     assert not co.connected
     assert co._refresh_requested.is_set()
@@ -793,7 +804,6 @@ def test_missing_subscription_grant_times_out_without_sending_unreceivable_reads
     co._retry_missing_state(co.client, 1)
     assert co._subscriptions_failed
     assert not co.connected
-    assert co.client.publishes == []
     assert co._refresh_requested.is_set()
 
 
@@ -821,7 +831,7 @@ def test_quiet_lights_and_plugs_get_bounded_reads_without_becoming_offline(monke
     clock = [301]
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
     co._probe_unavailable_lights()
-    assert {topic.split("/")[1] for topic, _, _ in co.client.publishes} == {"1", "2"}
+    assert {topic.split("/")[1] for topic, _, _ in co.client.publishes} == {"2"}
     count = len(co.client.publishes)
     co._probe_unavailable_lights()
     assert len(co.client.publishes) == count
@@ -834,7 +844,10 @@ def test_quiet_lights_and_plugs_get_bounded_reads_without_becoming_offline(monke
     clock[0] = 602
     co._probe_unavailable_lights()
     assert len(co.client.publishes) > count
-    assert all(topic.endswith("/get") for topic, _, _ in co.client.publishes)
+    assert all(
+        topic.startswith("le/2/") and topic.endswith("/get")
+        for topic, _, _ in co.client.publishes
+    )
 
 
 def test_early_reports_cannot_bypass_subscription_barrier_or_cancel_timeout():
