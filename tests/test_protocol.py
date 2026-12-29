@@ -47,8 +47,8 @@ def test_topics() -> None:
     assert topic_set("123") == "le/123/prp/set"
     assert subscription_topics("123") == (
         "le/123/prp/rpt",
-        "le/123/prp/getr",
         "le/123/prp/setr",
+        "le/123/prp/getr",
         "le/123/prp/dsr/app/getr",
     )
 

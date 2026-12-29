@@ -30,7 +30,7 @@ MAX_HA_KELVIN = 6500
 MAX_COLOR_VALUE = 1000
 HSV_HEX_RE = re.compile(r"^[0-9a-f]{12}$", re.IGNORECASE)
 
-SUBSCRIBE_SUFFIXES = ("rpt", "getr", "setr", "dsr/app/getr")
+SUBSCRIBE_SUFFIXES = ("rpt", "setr", "getr", "dsr/app/getr")
 MQTT_TOPIC_PREFIX = "le"
 
 # Product-series state lists observed in MqttConnectionPool in the Android app.
