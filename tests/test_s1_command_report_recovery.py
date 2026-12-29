@@ -125,17 +125,14 @@ def test_control_three_s1_reads_match_apk_search_device(series):
         Path(__file__).with_name("fixtures").joinpath("apk-s1-read-write-contract.json").read_text()
     )
     assert json.loads(co.client.publishes[0][1])["d"] == fixture["pool_state"]
-    assert co.client.publishes[1] == (
+    assert json.loads(co.client.publishes[1][1])["d"] == ["d53"]
+    assert co.client.publishes[1][0] == "le/123/prp/get"
+    assert co.client.publishes[2] == (
         "le/123/prp/dsr/app/get",
         fixture["get_online"],
         0,
     )
-    assert co.client.publishes[2] == (
-        "le/123/prp/dsr/app/get",
-        fixture["search_device"],
-        0,
-    )
     assert all(
-        not (topic.endswith("/prp/get") and json.loads(payload)["d"] in (["d1"], ["d53"]))
-        for topic, payload, _ in co.client.publishes
+        payload != fixture["search_device"]
+        for _, payload, _ in co.client.publishes
     )

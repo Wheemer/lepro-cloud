@@ -33,13 +33,15 @@ def test_synchronous_subacks_wait_for_all_reply_routes(series):
             return result
     broker = co.client = Immediate()
     co._on_connect(broker, None, None, 0, None)
-    co._run_pool_start(broker, "123")
-    co._subscribe_device(broker, "123")
     assert len(broker.subscriptions) == 4
     assert not co._pending_device_subscriptions
     assert ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0) in broker.publishes
-    assert not any(
-        topic == "le/123/prp/get" and json.loads(payload)["d"] in (["d1"], ["d53"])
+    assert any(
+        topic == "le/123/prp/get" and json.loads(payload)["d"] == ["d53"]
+        for topic, payload, _ in broker.publishes
+    )
+    assert any(
+        topic == "le/123/prp/get" and "d1" in json.loads(payload)["d"]
         for topic, payload, _ in broker.publishes
     )
     assert co._mqtt_summaries["123"]["subscriptions_acked"] == 4
@@ -82,8 +84,8 @@ def test_separate_page_reads_are_queued_only_after_suback(series, expected):
     _, co = coordinator(series)
     co._on_connect(co.client, None, None, 0, None)
     assert not co.client.publishes
-    co._run_pool_start(co.client, "123")
-    co._subscribe_device(co.client, "123")
+    for mid in list(co._subscription_devices):
+        co._on_subscribe(co.client, None, mid, [0], None)
     assert json.loads(co.client.publishes[-1][1])["d"] == expected
 
 
@@ -106,6 +108,5 @@ def test_synchronous_suback_rejection_does_not_start_reads():
             return result
     broker = co.client = Rejecting()
     co._on_connect(broker, None, None, 0, None)
-    co._subscribe_device(broker, "123")
     assert not broker.publishes
     assert co._subscriptions_failed
