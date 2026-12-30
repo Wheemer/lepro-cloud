@@ -333,7 +333,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
 
         def drop_first(topic, payload, qos=0):
             result = published(topic, payload, qos)
-            if json.loads(payload)["d"] != ["d6"] and len(self.broker.messages) == 3:
+            if json.loads(payload)["d"] != ["d6"] and len(self.broker.messages) == 4:
                 self.co._on_message(
                     self.broker,
                     None,
@@ -355,7 +355,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.001)
             await self.hass.async_block_till_done()
             self.assertTrue(self.co.device_available(did))
-            self.assertEqual(len(self.broker.messages), 4)
+            self.assertEqual(len(self.broker.messages), 5)
             self.assertTrue(
                 all(topic.endswith("/get") for topic, _ in self.broker.messages)
             )
@@ -367,10 +367,10 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.co._on_connect(self.broker, None, None, 0, None)
             _confirm_subscriptions(self.co)
             async with asyncio.timeout(2):
-                while len(self.broker.messages) < 6:
+                while len(self.broker.messages) < 7:
                     await asyncio.sleep(0.001)
             await self.hass.async_block_till_done()
-            self.assertEqual(len(self.broker.messages), 6)
+            self.assertEqual(len(self.broker.messages), 7)
             self.assertEqual(self.co._state_query_retries, 2)
             self.assertIsNone(self.co._initial_state_timer)
         self.co._on_connect(self.broker, None, None, 0, None)
@@ -2207,7 +2207,9 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                 if topic.endswith("/get")
             ]
             self.assertEqual([query["d"] for query in queries], [
-                ["online", "d1", "d2", "d3", "d4", "d5"], ["d6"],
+                ["online", "d1", "d2", "d3", "d4", "d5"],
+                ["online", "d1", "d2", "d3", "d4", "d5"],
+                ["d6"],
             ])
 
     async def test_initial_query_failure_marks_transport_unready(self):
@@ -2490,7 +2492,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.co._on_connect(self.broker, None, None, 0, None)
         _confirm_subscriptions(self.co)
         await asyncio.sleep(0)
-        self.assertEqual(len(self.broker.messages), 22)
+        self.assertEqual(len(self.broker.messages), 33)
         self.assertEqual(len(self.broker.subscriptions), 45)
         self.assertIn("le/fixture-secret/act/app/exe", self.broker.subscriptions)
         self.assertTrue(all(t.endswith("/get") for t, _ in self.broker.messages))
@@ -2672,11 +2674,10 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                     for _ in range(3):
                         await self.report("123", {"d53": 30}, suffix="getr")
                     entity = light.LeproCloudLight(self.co, "123", self.co.devices["123"])
-                    self.assertTrue(entity.available)
-                    self.assertEqual(self.co.states["123"]["online"], 1)
+                    self.assertFalse(entity.available)
                     self.assertEqual(self.co.states["123"]["d53"], 30)
                     self.assertIs(entity.is_on, None if power is None else bool(power))
-                    self.assertEqual(len(self.broker.messages), before)
+                    self.assertGreater(len(self.broker.messages), before)
 
     async def test_diagnostics_excludes_account_identity_and_secrets(self):
         self.entry.runtime_data = self.co
@@ -2752,15 +2753,16 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             except HomeAssistantError:
                 pass
             self.assertFalse(co.client.messages)
-            # A length-only GET proves connectivity but not power. It should
-            # allow an explicit user command through HA's availability gate.
             co._on_message(co.client, None, SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d53":30}}'))
             await hass.async_block_till_done()
-            self.assertEqual(hass.states.get(entity_id).state, "unknown")
+            self.assertEqual(hass.states.get(entity_id).state, "unavailable")
             self.assertNotIn("d1", co.states["123"])
+            co._on_message(co.client, None, SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d1":0}}'))
+            await hass.async_block_till_done()
+            self.assertEqual(hass.states.get(entity_id).state, "off")
             await hass.services.async_call("light", "turn_on", {"entity_id": entity_id}, blocking=True)
             self.assertEqual(co.client.messages[-1][1]["d"], {"d1": 1})
-            self.assertEqual(hass.states.get(entity_id).state, "unknown")
+            self.assertEqual(hass.states.get(entity_id).state, "off")
             co._on_message(co.client, None, SimpleNamespace(topic="le/123/prp/rpt", payload=b'{"d":{"d1":0}}'))
             await hass.async_block_till_done()
             self.assertEqual(hass.states.get(entity_id).state, "off")

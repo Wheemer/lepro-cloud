@@ -35,6 +35,7 @@ rgb_to_hs = protocol.rgb_to_hs
 hs_to_lepro_hsv = protocol.hs_to_lepro_hsv
 state_is_on = protocol.state_is_on
 state_datapoints_for_series = protocol.state_datapoints_for_series
+pool_search_status_datapoints = protocol.pool_search_status_datapoints
 subscription_topics = protocol.subscription_topics
 topic_get = protocol.topic_get
 topic_set = protocol.topic_set
@@ -52,6 +53,28 @@ def test_topics() -> None:
         "le/123/prp/dsr/app/getr",
     )
 
+
+
+
+def test_pool_search_status_matches_apk_series_lists() -> None:
+    assert pool_search_status_datapoints("BC1") == (
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+    )
+    assert pool_search_status_datapoints("S1-30") == (
+        "online",
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d50",
+        "d52",
+    )
 
 def test_wire_payloads_use_the_app_numeric_message_id() -> None:
     for payload in (

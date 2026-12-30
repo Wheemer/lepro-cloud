@@ -63,6 +63,7 @@ from .protocol import (
     make_get_payload,
     make_set_payload,
     parse_wire_integer,
+    pool_search_status_datapoints,
     state_datapoints_for_series,
     subscription_topics,
     topic_get,
@@ -73,6 +74,7 @@ from .scenes import EFFECT_FAMILIES, effect_family, merge_scenes, selected_effec
 
 _LOGGER = logging.getLogger(__name__)
 # MqttConnectionPool.completeConnection waits 100 ms, then searchStatus.
+S1_STARTUP_READ_STAGGER = 0.05
 # subscribe() itself waits 200 ms before the four reply topics.
 POOL_SEARCH_STATUS_DELAY = 0.1
 POOL_SUBSCRIBE_DELAY = 0.2
@@ -1959,7 +1961,65 @@ class LeproCoordinator:
                 pending.discard(mid)
                 if not pending:
                     self._pending_device_subscriptions.pop(did, None)
-                    self._start_device_reads(client, did)
+                    self._schedule_device_reads_after_subscribe(client, did)
+
+    def _schedule_device_reads_after_subscribe(
+        self, client: mqtt.Client, did: str
+    ) -> None:
+        """Stagger S1 startup reads so two strips do not publish back-to-back."""
+        device = self.devices.get(did)
+        if device is None:
+            return
+        delay = 0.0
+        if product_series(device).startswith("S1-"):
+            s1_ids = [
+                key
+                for key in self.devices
+                if product_series(self.devices[key]).startswith("S1-")
+            ]
+            if did in s1_ids:
+                delay = S1_STARTUP_READ_STAGGER * s1_ids.index(did)
+        if delay:
+            self.hass.loop.call_later(delay, self._start_device_reads, client, did)
+        else:
+            self._start_device_reads(client, did)
+
+    def _publish_search_status(self, client: mqtt.Client, did: str) -> bool:
+        """Send the APK pool searchStatus list once reply topics are granted."""
+        if not self._uses_pool_connect(self.devices[did]):
+            return True
+        try:
+            datapoints = pool_search_status_datapoints(
+                product_series(self.devices[did])
+            )
+            result = client.publish(
+                topic_get(did),
+                json.dumps(make_get_payload(datapoints)),
+                qos=0,
+            )
+        except Exception as err:  # noqa: BLE001
+            log_failure(
+                _LOGGER,
+                logging.WARNING,
+                "Lepro searchStatus query queue failed",
+                err,
+                device=device_index(self.devices, did),
+            )
+            return False
+        if result is not None and result.rc != mqtt.MQTT_ERR_SUCCESS:
+            _LOGGER.warning(
+                "Lepro searchStatus query rejected: device=%s code=%s",
+                device_index(self.devices, did),
+                safe_code(result.rc),
+            )
+            return False
+        self._log_read_publish(did, "search_status", result)
+        _LOGGER.debug(
+            "Lepro searchStatus query queued: device=%s datapoints=%s",
+            device_index(self.devices, did),
+            state_fields(datapoints),
+        )
+        return True
 
     def _publish_pool_optional_queries(self, client: mqtt.Client, did: str) -> None:
         """Send the HA scene query after the APK pool GET, once replies are granted."""
@@ -1983,18 +2043,32 @@ class LeproCoordinator:
         """Read state only once the broker has granted the reply subscriptions."""
         if self._stopping or client is not self.client or did not in self.devices:
             return
+        device = self.devices[did]
+        if self._uses_pool_connect(device) and not self._publish_search_status(
+            client, did
+        ):
+            self.hass.loop.call_soon_threadsafe(
+                self._set_transport_state, client, False
+            )
+            self._request_refresh()
+            return
         if not self._publish_state_query(client, did):
             self.hass.loop.call_soon_threadsafe(
                 self._set_transport_state, client, False
             )
             self._request_refresh()
-        elif is_light(self.devices[did]) and (
-            product_series(self.devices[did]) == "BC1"
-            or product_series(self.devices[did]).startswith("S1-")
+        elif is_light(device) and (
+            product_series(device) == "BC1" or product_series(device).startswith("S1-")
         ):
             self._probe_online(did)
+        if (
+            parse_wire_integer(device.get("control")) == 3
+            and is_light(device)
+            and product_series(device).startswith("S1-")
+        ):
+            self._publish_capture_refresh(client, did)
 
-        if product_series(self.devices[did]) in {"P1", "STV1"}:
+        if product_series(device) in {"P1", "STV1"}:
             self._publish_screen_reads(client, did)
 
     def _publish_screen_reads(self, client, did):
@@ -2252,12 +2326,12 @@ class LeproCoordinator:
                 filtered = len(state) - len(clean)
                 clean = infer_report(
                     clean,
-                    # APK dealDpValue marks numeric-device property GET
-                    # replies online, including d53 alone, before merging
-                    # their fields. Camera privacy replies are separate.
+                    # APK dealDpValue marks GET replies online, but a lone
+                    # length answer does not prove switch power is known yet.
                     get_response=topic_kind == "getr"
                     and did.isdigit()
-                    and "d204" not in state,
+                    and "d204" not in state
+                    and set(clean) != {"d53"},
                 )
                 if filtered:
                     self.hass.loop.call_soon_threadsafe(
@@ -2694,16 +2768,28 @@ class LeproCoordinator:
             and self.connected
         ):
             self._publish_capture_refresh(self.client, did)
+        if (
+            topic_kind == "getr"
+            and product_series(self.devices.get(did, {})).startswith("S1-")
+            and set(state) == {"d53"}
+            and self.client
+            and self.connected
+        ):
+            self._publish_capture_refresh(self.client, did)
+
+    def _device_needs_initial_power(self, did: str, device: Mapping[str, Any]) -> bool:
+        series = product_series(device)
+        if series == "BC1" or series.startswith("S1-"):
+            return "d1" not in self.states.get(did, {})
+        return False
 
     def _devices_missing_initial_state(self) -> set[str]:
-        """Keep querying BC1 power even after a scene reply proves connectivity."""
+        """Keep querying until power is known for BC1 and S1 strips."""
         return {
             did
             for did, device in self.devices.items()
             if did not in self._fresh
-            or (
-                product_series(device) == "BC1" and "d1" not in self.states.get(did, {})
-            )
+            or self._device_needs_initial_power(did, device)
         }
 
     def _update_capture_report(
