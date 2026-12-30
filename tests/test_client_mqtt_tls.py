@@ -222,7 +222,6 @@ def test_bc1_power_probes_continue_every_40_seconds_and_stop_on_off_report():
     co.devices = {
         "1": {"series": "BC1", "type": 1},
         "2": {"series": "BC1", "type": 1},
-        "3": {"series": "S1-5", "type": 1},
     }
     co.states = {"1": {"online": 1, "d1": 0}}
     co._fresh = {"1"}
@@ -976,14 +975,14 @@ def test_mqtt_summary_correlates_socket_send_without_payloads(early, caplog):
             topic=f"le/{did}/prp/getr", payload=b'{"d":{"d53":30}}'
         ))
     assert co._mqtt_summaries[did] == {
-        "subscriptions_acked": 1, "reads_queued": 2,
+        "subscriptions_acked": 1, "reads_queued": 3,
         "socket_sends": 1, "replies_received": 1,
     }
     assert not co.device_available(did)
     assert "private-device-id" not in caplog.text
     assert "private-account-secret" not in caplog.text
     assert "device_receipt=unconfirmed" in caplog.text
-    assert "subscriptions_acked=1 reads_queued=2 socket_sends=1 replies_received=1" in caplog.text
+    assert "subscriptions_acked=1 reads_queued=3 socket_sends=1 replies_received=1" in caplog.text
     co._on_publish(object(), None, 18, None, None)
     assert co._mqtt_summaries[did]["socket_sends"] == 1
     co._on_connect(co.client, None, None, 0, None)

@@ -74,7 +74,9 @@ from .scenes import EFFECT_FAMILIES, effect_family, merge_scenes, selected_effec
 
 _LOGGER = logging.getLogger(__name__)
 # MqttConnectionPool.completeConnection waits 100 ms, then searchStatus.
-S1_STARTUP_READ_STAGGER = 0.05
+S1_STARTUP_READ_STAGGER = 0.2
+S1_POWER_RETRY_INTERVAL = 40
+S1_POWER_RETRY_MAX = 4
 # subscribe() itself waits 200 ms before the four reply topics.
 POOL_SEARCH_STATUS_DELAY = 0.1
 POOL_SUBSCRIBE_DELAY = 0.2
@@ -2043,21 +2045,24 @@ class LeproCoordinator:
         """Read state only once the broker has granted the reply subscriptions."""
         if self._stopping or client is not self.client or did not in self.devices:
             return
+        if not self._run_device_startup_reads(client, did):
+            self.hass.loop.call_soon_threadsafe(
+                self._set_transport_state, client, False
+            )
+            self._request_refresh()
+
+    def _run_device_startup_reads(self, client: mqtt.Client, did: str) -> bool:
+        """APK pool searchStatus, state, S1 extras, probe, and capture reads."""
+        if self._stopping or client is not self.client or did not in self.devices:
+            return True
         device = self.devices[did]
         if self._uses_pool_connect(device) and not self._publish_search_status(
             client, did
         ):
-            self.hass.loop.call_soon_threadsafe(
-                self._set_transport_state, client, False
-            )
-            self._request_refresh()
-            return
+            return False
         if not self._publish_state_query(client, did):
-            self.hass.loop.call_soon_threadsafe(
-                self._set_transport_state, client, False
-            )
-            self._request_refresh()
-        elif is_light(device) and (
+            return False
+        if is_light(device) and (
             product_series(device) == "BC1" or product_series(device).startswith("S1-")
         ):
             self._probe_online(did)
@@ -2067,9 +2072,9 @@ class LeproCoordinator:
             and product_series(device).startswith("S1-")
         ):
             self._publish_capture_refresh(client, did)
-
         if product_series(device) in {"P1", "STV1"}:
             self._publish_screen_reads(client, did)
+        return True
 
     def _publish_screen_reads(self, client, did):
         series = product_series(self.devices[did])
@@ -2134,13 +2139,14 @@ class LeproCoordinator:
             self.hass.loop.call_soon_threadsafe(self._refresh_requested.set)
 
     def _cancel_initial_state_retry(self) -> None:
-        handle = getattr(self, "_initial_state_timer", None)
-        if handle:
-            handle.cancel()
-        self._initial_state_timer = None
+        for name in ("_initial_state_timer", "_s1_power_timer"):
+            handle = getattr(self, name, None)
+            if handle:
+                handle.cancel()
+            setattr(self, name, None)
 
     def _retry_missing_state(self, client: mqtt.Client, attempt: int) -> None:
-        """Retry missed startup GET replies twice, without changing device state."""
+        """Retry missed startup GET replies, then hand off to extended probes."""
         if self._stopping or client is not self.client or not self.connected:
             return
         self._initial_state_timer = None
@@ -2160,25 +2166,75 @@ class LeproCoordinator:
             "Retrying initial Lepro state queries for %s devices", len(missing)
         )
         for did in missing:
-            self._query_device(did)
             device = self.devices[did]
-            if is_light(device) and (
-                product_series(device) == "BC1"
-                or product_series(device).startswith("S1-")
+            if product_series(device).startswith("S1-") and self._device_needs_initial_power(
+                did, device
             ):
-                self._probe_online(did)
+                self._run_device_startup_reads(client, did)
+            else:
+                self._query_device(did)
+                if is_light(device) and (
+                    product_series(device) == "BC1"
+                    or product_series(device).startswith("S1-")
+                ):
+                    self._probe_online(did)
         if attempt < 2:
             self._initial_state_timer = self.hass.loop.call_later(
                 REQUEST_TIMEOUT, self._retry_missing_state, client, attempt + 1
             )
-        elif any(
+            return
+        if any(
             product_series(self.devices[did]) == "BC1"
             and "d1" not in self.states.get(did, {})
             for did in missing
         ):
             self._initial_state_timer = self.hass.loop.call_later(
-                40, self._retry_bc1_power, client
+                S1_POWER_RETRY_INTERVAL, self._retry_bc1_power, client
             )
+        if self._s1_devices_missing_power():
+            self._s1_power_retries = 0
+            self._schedule_s1_power_retry(client)
+
+    def _s1_devices_missing_power(self) -> list[str]:
+        return sorted(
+            did
+            for did, device in self.devices.items()
+            if product_series(device).startswith("S1-")
+            and self._device_needs_initial_power(did, device)
+        )
+
+    def _schedule_s1_power_retry(self, client: mqtt.Client) -> None:
+        timer = getattr(self, "_s1_power_timer", None)
+        if timer is not None:
+            timer.cancel()
+        self._s1_power_timer = self.hass.loop.call_later(
+            S1_POWER_RETRY_INTERVAL, self._retry_s1_power, client
+        )
+
+    def _retry_s1_power(self, client: mqtt.Client) -> None:
+        """Keep the APK startup bundle going until S1 power is known."""
+        self._s1_power_timer = None
+        if self._stopping or client is not self.client or not self.connected:
+            return
+        missing = self._s1_devices_missing_power()
+        if not missing:
+            return
+        round_no = getattr(self, "_s1_power_retries", 0) + 1
+        self._s1_power_retries = round_no
+        if round_no > S1_POWER_RETRY_MAX:
+            return
+        _LOGGER.debug(
+            "Retrying S1 startup reads: devices=%s round=%s", len(missing), round_no
+        )
+        for index, did in enumerate(missing):
+            delay = S1_STARTUP_READ_STAGGER * index
+            if delay:
+                self.hass.loop.call_later(
+                    delay, self._run_device_startup_reads, client, did
+                )
+            else:
+                self._run_device_startup_reads(client, did)
+        self._schedule_s1_power_retry(client)
 
     def _retry_bc1_power(self, client: mqtt.Client) -> None:
         """Continue the APK's 40-second power probe until BC1 reports d1."""
@@ -2213,6 +2269,7 @@ class LeproCoordinator:
             self.capture_reports.clear()
             self._capture_queries.clear()
             self._capture_untagged.clear()
+            self._s1_power_retries = 0
             for did, state in self.states.items():
                 state.pop(DP_ONLINE, None)
                 if product_series(self.devices.get(did, {})) == "BC1":
@@ -2587,6 +2644,42 @@ class LeproCoordinator:
         self.finish_capture_state(did, identifier)
         return None
 
+
+    def _publish_length_power_probe(self, did: str) -> bool:
+        """APK getDeviceLength: d1 and d53 on the search-device topic."""
+        client = self.client
+        if (
+            not client
+            or not self.connected
+            or self._stopping
+            or did not in self.devices
+            or did in getattr(self, "_pending_device_subscriptions", {})
+        ):
+            return False
+        try:
+            result = client.publish(
+                topic_online_probe(did), '{"d":["d1","d53"]}', qos=0
+            )
+        except Exception as err:  # noqa: BLE001
+            log_failure(
+                _LOGGER, logging.DEBUG, "Lepro length power probe failed", err
+            )
+            return False
+        if result is not None and result.rc != mqtt.MQTT_ERR_SUCCESS:
+            _LOGGER.debug(
+                "Lepro length power probe rejected: device=%s code=%s",
+                device_index(self.devices, did),
+                safe_code(result.rc),
+            )
+            return False
+        self._log_read_publish(did, "length_power", result)
+        _LOGGER.debug(
+            "Lepro length power probe queued: device=%s datapoints=%s",
+            device_index(self.devices, did),
+            ["d1", "d53"],
+        )
+        return True
+
     def _publish_capture_refresh(self, client: mqtt.Client, did: str) -> bool:
         """Use AIotUtils.searchDevice, as LightBaseActivity does for cloud reads."""
         try:
@@ -2775,6 +2868,7 @@ class LeproCoordinator:
             and self.client
             and self.connected
         ):
+            self._publish_length_power_probe(did)
             self._publish_capture_refresh(self.client, did)
 
     def _device_needs_initial_power(self, did: str, device: Mapping[str, Any]) -> bool:
