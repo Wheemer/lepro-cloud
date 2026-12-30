@@ -354,7 +354,16 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         ("le/123/prp/getr", 0),
         ("le/123/prp/dsr/app/getr", 0),
     ]
-    topic, payload, qos = mqtt_client.publishes[0]
+    search_topic, search_payload, search_qos = mqtt_client.publishes[0]
+    assert search_topic == "le/123/prp/get"
+    assert search_qos == 0
+    search_request = json.loads(search_payload)
+    assert search_request["d"] == (
+        ["online", "d1", "d2", "d3", "d4", "d5"]
+        if series == "BC1"
+        else ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
+    )
+    topic, payload, qos = mqtt_client.publishes[1]
     assert topic == "le/123/prp/get"
     assert qos == 0
     request = json.loads(payload)
@@ -365,48 +374,39 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         else ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"]
     )
     if series == "BC1":
-        assert len(mqtt_client.publishes) == 4
-        assert mqtt_client.publishes[1] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
+        assert len(mqtt_client.publishes) == 5
+        assert mqtt_client.publishes[2] == ("le/123/prp/dsr/app/get", '{"d":["d1"]}', 0)
         assert mqtt_client.publishes[-1] == (
             "le/123/prp/dsr/app/get",
             '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
             0,
         )
     else:
-        length_topic, length_payload, length_qos = mqtt_client.publishes[1]
+        length_topic, length_payload, length_qos = mqtt_client.publishes[2]
         assert length_topic == "le/123/prp/get"
         assert length_qos == 0
         assert json.loads(length_payload)["d"] == ["d53"]
-        assert mqtt_client.publishes[2] == (
+        assert mqtt_client.publishes[3] == (
             "le/123/prp/dsr/app/get", '{"d":["d1"]}', 0
         )
-        assert len(mqtt_client.publishes) == 3
+        assert len(mqtt_client.publishes) == 4
 
     coordinator._on_message(
         mqtt_client,
         None,
         types.SimpleNamespace(topic="le/123/prp/getr", payload=b'{"d":{"d53":30}}'),
     )
-    # APK GET replies prove connectivity even if the only reported value is
-    # length. They do not manufacture a switch value.
-    assert coordinator.device_available("123")
     assert coordinator.states["123"]["d53"] == 30
     assert "d1" not in coordinator.states["123"]
+    assert not coordinator.device_available("123")
     before = len(mqtt_client.publishes)
     coordinator._state_query_retries = 0
     coordinator._retry_missing_state(mqtt_client, 1)
     if series == "BC1":
-        # BC1's explicit missing-power recovery policy is unchanged.
         assert mqtt_client.publishes[-1] == ("le/123/prp/dsr/app/get", '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}', 0)
     else:
-        length_reads = [
-            payload
-            for topic, payload, _ in mqtt_client.publishes[before:]
-            if topic == "le/123/prp/get" and json.loads(payload)["d"] == ["d53"]
-        ]
-        assert length_reads == []
+        assert len(mqtt_client.publishes) > before
 
-    # A later real power reply supplies the actual Off state.
     coordinator._on_message(
         mqtt_client,
         None,
@@ -416,6 +416,40 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
     )
     assert coordinator.device_available("123")
     assert coordinator.states["123"]["d1"] == 0
+
+
+@pytest.mark.parametrize("series", ["S1-5", "S1-30"])
+def test_s1_control_three_startup_adds_apk_search_device(series) -> None:
+    client_module = _load_client_module()
+    mqtt_client = RecordingMqttClient()
+    coordinator = client_module.LeproCoordinator.__new__(client_module.LeproCoordinator)
+    coordinator.capture_reports = {}
+    coordinator._capture_queries = {}
+    coordinator._capture_untagged = {}
+    coordinator.devices = {
+        "123": {"did": "123", "series": series, "type": 1, "control": 3}
+    }
+    coordinator.connected = False
+    coordinator._stopping = False
+    coordinator.states = {}
+    coordinator.listeners = set()
+    coordinator.hass = types.SimpleNamespace(
+        loop=types.SimpleNamespace(
+            call_soon_threadsafe=lambda fn, *args: fn(*args),
+            call_later=lambda *args: types.SimpleNamespace(cancel=lambda: None),
+        )
+    )
+    coordinator._schedule_device_updates = lambda: None
+    coordinator.client = mqtt_client
+    coordinator._on_connect(mqtt_client, None, None, 0, None)
+    _confirm_subscriptions(coordinator)
+    topics = [entry[0] for entry in mqtt_client.publishes]
+    assert topics.count("le/123/prp/dsr/app/get") >= 2
+    assert (
+        "le/123/prp/dsr/app/get",
+        '{"d":["d1","d2","d3","d4","d5","d50","d52","d53"]}',
+        0,
+    ) in mqtt_client.publishes
 
 
 def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> None:
@@ -455,7 +489,7 @@ def test_mqtt_connect_queries_scene_datapoints_for_unlisted_rgbic_series() -> No
     coordinator._on_connect(mqtt_client, None, None, 0, None)
 
     _confirm_subscriptions(coordinator)
-    request = json.loads(mqtt_client.publishes[0][1])
+    request = json.loads(mqtt_client.publishes[1][1])
     assert request["d"] == ["online", "d1", "d2", "d3", "d4", "d5", "d50", "d52", "d53"]
 
 
@@ -822,7 +856,7 @@ def test_reconnect_requires_new_grants_and_ignores_old_client_and_mid():
     co._on_subscribe(co.client, None, 999, [0], None)
     assert co.client.publishes == []
     _confirm_subscriptions(co)
-    assert len(co.client.publishes) == 8
+    assert len(co.client.publishes) == 10
 
 
 def test_quiet_lights_and_plugs_get_bounded_reads_without_becoming_offline(monkeypatch):
@@ -942,14 +976,14 @@ def test_mqtt_summary_correlates_socket_send_without_payloads(early, caplog):
             topic=f"le/{did}/prp/getr", payload=b'{"d":{"d53":30}}'
         ))
     assert co._mqtt_summaries[did] == {
-        "subscriptions_acked": 1, "reads_queued": 1,
+        "subscriptions_acked": 1, "reads_queued": 2,
         "socket_sends": 1, "replies_received": 1,
     }
     assert not co.device_available(did)
     assert "private-device-id" not in caplog.text
     assert "private-account-secret" not in caplog.text
     assert "device_receipt=unconfirmed" in caplog.text
-    assert "subscriptions_acked=1 reads_queued=1 socket_sends=1 replies_received=1" in caplog.text
+    assert "subscriptions_acked=1 reads_queued=2 socket_sends=1 replies_received=1" in caplog.text
     co._on_publish(object(), None, 18, None, None)
     assert co._mqtt_summaries[did]["socket_sends"] == 1
     co._on_connect(co.client, None, None, 0, None)

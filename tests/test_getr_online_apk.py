@@ -10,7 +10,7 @@ from test_client_mqtt_tls import RecordingMqttClient, _load_client_module
 
 @pytest.mark.parametrize("series", ["S1-5", "S1-30"])
 @pytest.mark.parametrize("known_power", [None, 0, 1])
-def test_length_only_getr_proves_connectivity_without_changing_power(series, known_power):
+def test_length_only_s1_getr_stores_length_without_availability(series, known_power):
     module = _load_client_module()
     co = module.LeproCoordinator(None, None, api=types.SimpleNamespace())
     co.hass = types.SimpleNamespace(loop=types.SimpleNamespace(
@@ -26,17 +26,17 @@ def test_length_only_getr_proves_connectivity_without_changing_power(series, kno
         co._on_message(co.client, None, types.SimpleNamespace(
             topic="le/123/prp/getr", payload=json.dumps({"d": {"d53": length}}).encode()
         ))
-    assert co.device_available("123")
-    assert "123" in co._fresh
-    assert co.states["123"]["online"] == 1
+    assert not co.device_available("123")
     assert co.states["123"]["d53"] == 30
     if known_power is None:
         assert "d1" not in co.states["123"]
+        assert "online" not in co.states["123"]
         assert sys.modules[module.__package__ + ".protocol"].state_is_on(co.states["123"]) is None
     else:
         assert co.states["123"]["d1"] == known_power
-    assert co.client.publishes == []
-    assert "123" not in co._devices_missing_initial_state()
+        assert co.states["123"].get("online", 0) == 0
+    assert co.client.publishes
+    assert "123" in co._devices_missing_initial_state()
 
 
 @pytest.mark.parametrize("state", [{"d53": 30}, {"d2": 2}, {"d50": "pattern"}, {"d52": 700}])
