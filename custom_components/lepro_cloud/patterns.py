@@ -85,9 +85,7 @@ def supports_custom_patterns(device: dict[str, Any]) -> bool:
         return True
     if picker == "diyStar" and series in ("TB1", "TB1-PRO"):
         return True
-    if picker == "rgbcw" and series == "PG1":
-        return True
-    return False
+    return bool(picker == "rgbcw" and series == "PG1")
 
 
 def supports_effect_capture(device: dict[str, Any]) -> bool:
