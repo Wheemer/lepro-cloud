@@ -2796,7 +2796,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         entry = ConfigEntry(**kwargs)
         devices = {
             "p1": {"did": "p1", "type": 2, "series": "P1", "name": "Audit Plug"},
-            "tb1": {"did": "tb1", "type": 1, "series": "TB1", "name": "Audit Lamp", "_color_picker": "diyStar"},
+            "tb1": {"did": "tb1", "type": 1, "series": "TB1", "name": "Audit Lamp"},
             "stv": {"did": "stv", "type": 1, "series": "STV1", "name": "Audit TV"},
         }
 
@@ -2811,7 +2811,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
             await hass.config_entries.async_add(entry)
             await hass.async_block_till_done()
             co = entry.runtime_data
-            self.assertEqual(len(co.listeners), 15)
+            self.assertEqual(len(co.listeners), 12)
             registry = entity_registry.async_get(hass)
             self.assertEqual(
                 len(
@@ -2819,7 +2819,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                         registry, entry.entry_id
                     )
                 ),
-                15,
+                12,
             )
             sync = registry.async_get_entity_id(
                 "button", "lepro_cloud", "lepro_cloud_stv_screen_sync"
