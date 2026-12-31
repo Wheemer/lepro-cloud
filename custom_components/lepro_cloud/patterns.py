@@ -65,20 +65,27 @@ def custom_name(value: Any) -> str:
 
 
 def supports_custom_patterns(device: dict[str, Any]) -> bool:
-    """Return whether this light plays native single-section d50 patterns.
+    """Return whether the Lepro app encodes DIY favourites as native d50 patterns.
 
-    E1 and EE1 eaves lights use the eaves picker. The TB1 table lamp (diyStar
-    picker) reports and accepts the same single-section grammar in d50: its
-    app favourites parse with ``parse_pattern`` (which is also why
-    ``tb1_motion_payloads`` works), and a pattern built here and covering its
-    reported LED count plays and saves. TB1-PRO is not included until it is
-    verified on hardware.
+    APK ``SmartCommonLightActivity.F5`` routes these pickers to fragments that call
+    ``IOTNativeUtil.getDiyMessage`` with the F21 + U3V3 single-section grammar that
+    ``parse_pattern`` implements:
+
+    - ``diyEaves``: E1 / EE1 → ``PaletteDIYEStringFragment`` (EE1 also uses
+      ``getDiyTypeCenterSideMessage`` for two-section favourites)
+    - ``diyStar``: TB1 / TB1-PRO → ``PaletteDiyStarFragment``
+    - ``rgbcw`` on PG1 only → ``PaletteDIYEStringFragment``
+
+    ``diy2`` / ``diy`` / ``diyMusic`` / ``diyString`` use other encoders and stay
+    on effect capture or built-in scenes only.
     """
     series = product_series(device)
     picker = resolved_picker(device, PRODUCT_CONFIGS)
-    if series.startswith(("E1-", "EE1-")):
-        return picker == "diyEaves"
-    return series == "TB1" and picker == "diyStar"
+    if picker == "diyEaves" and series.startswith(("E1-", "EE1-")):
+        return True
+    if picker == "diyStar" and series in ("TB1", "TB1-PRO"):
+        return True
+    return bool(picker == "rgbcw" and series == "PG1")
 
 
 def supports_effect_capture(device: dict[str, Any]) -> bool:

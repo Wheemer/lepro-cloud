@@ -285,7 +285,7 @@ def test_non_e1_lights_do_not_offer_custom_patterns() -> None:
         device={"type": 1, "series": "S1-5", "_color_picker": "diy"}
     )
     assert entity.extra_state_attributes is None
-    with pytest.raises(ServiceValidationError, match="only available for E1 or EE1"):
+    with pytest.raises(ServiceValidationError, match="not available for this light"):
         asyncio.run(entity.async_play_pattern(E1_60_SAMPLES["red_steady"]))
     assert coordinator.commands == []
 
@@ -316,10 +316,32 @@ def test_tb1_led_count_falls_back_to_the_running_favourite() -> None:
 def test_tb1_pro_and_other_pickers_stay_excluded() -> None:
     patterns = _load_module("patterns")
     assert patterns.supports_custom_patterns(TB1)
-    assert not patterns.supports_custom_patterns({**TB1, "series": "TB1-PRO"})
+    assert patterns.supports_custom_patterns({**TB1, "series": "TB1-PRO"})
     assert not patterns.supports_custom_patterns({**TB1, "_color_picker": "diy"})
     assert not patterns.supports_custom_patterns({**E1, "_color_picker": "diyStar"})
 
+
+
+
+PG1 = {"type": 1, "series": "PG1", "_color_picker": "rgbcw"}
+
+
+def test_pg1_offers_custom_patterns() -> None:
+    patterns = _load_module("patterns")
+    assert patterns.supports_custom_patterns(PG1)
+    pattern = "N01:P10001FF0000F2100010004U3V3000640000E1;"
+    entity, coordinator = _e1_light({"d53": 4}, device=PG1)
+    asyncio.run(entity.async_play_pattern(pattern, brightness_pct=50))
+    assert coordinator.commands == [
+        ("light-1", {"d1": 1, "d2": 2, "d50": pattern, "d52": 500})
+    ]
+
+
+def test_s1_diy2_stays_excluded_from_custom_patterns() -> None:
+    patterns = _load_module("patterns")
+    assert not patterns.supports_custom_patterns(
+        {"type": 1, "series": "S1-5", "_color_picker": "diy2"}
+    )
 
 def test_play_pattern_sends_the_native_scene_command() -> None:
     entity, coordinator = _e1_light()
