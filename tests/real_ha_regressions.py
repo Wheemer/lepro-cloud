@@ -2819,7 +2819,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                         registry, entry.entry_id
                     )
                 ),
-                12,
+                15,
             )
             sync = registry.async_get_entity_id(
                 "button", "lepro_cloud", "lepro_cloud_stv_screen_sync"
