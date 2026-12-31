@@ -65,10 +65,20 @@ def custom_name(value: Any) -> str:
 
 
 def supports_custom_patterns(device: dict[str, Any]) -> bool:
-    """Return whether this light uses a supported eaves pattern format."""
-    return product_series(device).startswith(("E1-", "EE1-")) and (
-        resolved_picker(device, PRODUCT_CONFIGS) == "diyEaves"
-    )
+    """Return whether this light plays native single-section d50 patterns.
+
+    E1 and EE1 eaves lights use the eaves picker. The TB1 table lamp (diyStar
+    picker) reports and accepts the same single-section grammar in d50: its
+    app favourites parse with ``parse_pattern`` (which is also why
+    ``tb1_motion_payloads`` works), and a pattern built here and covering its
+    reported LED count plays and saves. TB1-PRO is not included until it is
+    verified on hardware.
+    """
+    series = product_series(device)
+    picker = resolved_picker(device, PRODUCT_CONFIGS)
+    if series.startswith(("E1-", "EE1-")):
+        return picker == "diyEaves"
+    return series == "TB1" and picker == "diyStar"
 
 
 def supports_effect_capture(device: dict[str, Any]) -> bool:
