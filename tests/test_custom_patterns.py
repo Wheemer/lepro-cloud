@@ -290,6 +290,37 @@ def test_non_e1_lights_do_not_offer_custom_patterns() -> None:
     assert coordinator.commands == []
 
 
+TB1 = {"type": 1, "series": "TB1", "_color_picker": "diyStar"}
+TB1_196 = (
+    "N01:P10006D25F23FFB3470E6B6BD25F23FFB3470E6B6BF210006002800190021002800190021"
+    "U3V3100640000E1C2O60300;"
+)
+
+
+def test_tb1_offers_custom_patterns_with_its_led_count() -> None:
+    entity, coordinator = _e1_light({"d53": 196}, device=TB1)
+    assert entity.extra_state_attributes == {"led_count": 196, "custom_effects": []}
+
+    asyncio.run(entity.async_play_pattern(TB1_196, brightness_pct=80))
+
+    assert coordinator.commands == [
+        ("light-1", {"d1": 1, "d2": 2, "d50": TB1_196, "d52": 800})
+    ]
+
+
+def test_tb1_led_count_falls_back_to_the_running_favourite() -> None:
+    entity, _ = _e1_light({"d53": 0, "d50": TB1_196}, device=TB1)
+    assert entity.extra_state_attributes["led_count"] == 196
+
+
+def test_tb1_pro_and_other_pickers_stay_excluded() -> None:
+    patterns = _load_module("patterns")
+    assert patterns.supports_custom_patterns(TB1)
+    assert not patterns.supports_custom_patterns({**TB1, "series": "TB1-PRO"})
+    assert not patterns.supports_custom_patterns({**TB1, "_color_picker": "diy"})
+    assert not patterns.supports_custom_patterns({**E1, "_color_picker": "diyStar"})
+
+
 def test_play_pattern_sends_the_native_scene_command() -> None:
     entity, coordinator = _e1_light()
     pattern = E1_60_SAMPLES["rgb_leftward"]
