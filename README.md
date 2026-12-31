@@ -24,7 +24,7 @@ Control your Lepro devices alongside the rest of your home: adjust lighting, sel
 
 - 💡 **Lighting controls** — On/off, brightness, colour and colour temperature, according to the device's capabilities.
 - 🎨 **Effects and favourites** — Select compatible app-provided scenes and saved favourite patterns from the light's Effect selector, including multipart table-lamp patterns.
-- ✏️ **Custom eaves patterns** — Play or save your own patterns on E1 and EE1 eaves lights; saved patterns join the Effect selector.
+- ✏️ **Custom patterns** — Play or save your own patterns on E1 and EE1 eaves lights and TB1 table lamps; saved patterns join the Effect selector.
 - 🌈 **Effect brightness** — Adjust brightness while retaining the active supported pattern.
 - 🔌 **Smart plugs** — Outlet control, with Button Lock, Power Memory and Indicator Light settings for P1 plugs.
 - 📺 **TV backlights** — Lighting and saved effects, plus a **Start screen sync** button and Status LED and Auto-Toggle Lights settings.
@@ -128,9 +128,9 @@ data:
 
 Replace `light.table_lamp` with your light's entity ID and `Reading` with the exact name shown in its Effect selector. Use **Choose** branches to select different favourites based on your automation's conditions.
 
-### Custom patterns on E1 and EE1 eaves lights
+### Custom patterns on E1 and EE1 eaves lights and TB1 table lamps
 
-E1 and EE1 eaves lights can play patterns defined in Home Assistant, and keep named patterns that appear in the **Effect** selector next to your Lepro favourites. This is useful when Home Assistant uses a second Lepro account: favourites belong to the account that saved them, but patterns saved in Home Assistant work whichever account is signed in.
+E1 and EE1 eaves lights, and TB1 table lamps, can play patterns defined in Home Assistant, and keep named patterns that appear in the **Effect** selector next to your Lepro favourites. This is useful when Home Assistant uses a second Lepro account: favourites belong to the account that saved them, but patterns saved in Home Assistant work whichever account is signed in.
 
 The Lepro app uses this format for single-section patterns:
 

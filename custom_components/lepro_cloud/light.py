@@ -573,7 +573,7 @@ class LeproCloudLight(LightEntity):
     def _checked_pattern(self, pattern: str) -> str:
         if not self._supports_custom_patterns:
             raise ServiceValidationError(
-                "Custom patterns are only available for E1 or EE1 eaves lights"
+                "Custom patterns are only available for E1 or EE1 eaves lights and TB1 table lamps"
             )
         try:
             validate_pattern(
