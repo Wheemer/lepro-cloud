@@ -2796,7 +2796,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
         entry = ConfigEntry(**kwargs)
         devices = {
             "p1": {"did": "p1", "type": 2, "series": "P1", "name": "Audit Plug"},
-            "tb1": {"did": "tb1", "type": 1, "series": "TB1", "name": "Audit Lamp"},
+            "tb1": {"did": "tb1", "type": 1, "series": "TB1", "name": "Audit Lamp", "_color_picker": "diyStar"},
             "stv": {"did": "stv", "type": 1, "series": "STV1", "name": "Audit TV"},
         }
 
@@ -2866,7 +2866,7 @@ class OfflineRegressionTests(unittest.IsolatedAsyncioTestCase):
                         registry, entry.entry_id
                     )
                 ),
-                7,
+                10,
             )
             self.assertTrue(await hass.config_entries.async_unload(entry.entry_id))
 
