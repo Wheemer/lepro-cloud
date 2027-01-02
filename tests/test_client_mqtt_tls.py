@@ -388,7 +388,8 @@ def test_mqtt_connect_uses_the_app_qos_zero_startup_request(series) -> None:
         assert mqtt_client.publishes[3] == (
             "le/123/prp/dsr/app/get", '{"d":["d1"]}', 0
         )
-        assert len(mqtt_client.publishes) == 4
+        assert mqtt_client.publishes[4] == ("le/123/prp/get", '{"d":["d1"]}', 0)
+        assert len(mqtt_client.publishes) == 5
 
     coordinator._on_message(
         mqtt_client,
@@ -620,6 +621,7 @@ def test_unavailable_light_timeout_adds_apk_online_probe_without_set() -> None:
         "le/123/prp/get",
         "le/123/prp/get",
         "le/123/prp/dsr/app/get",
+        "le/123/prp/get",
     ]
     assert json.loads(co.client.publishes[0][1])["d"] == [
         "online", "d1", "d2", "d3", "d4", "d5", "d50", "d52"
@@ -975,14 +977,14 @@ def test_mqtt_summary_correlates_socket_send_without_payloads(early, caplog):
             topic=f"le/{did}/prp/getr", payload=b'{"d":{"d53":30}}'
         ))
     assert co._mqtt_summaries[did] == {
-        "subscriptions_acked": 1, "reads_queued": 3,
+        "subscriptions_acked": 1, "reads_queued": 4,
         "socket_sends": 1, "replies_received": 1,
     }
     assert not co.device_available(did)
     assert "private-device-id" not in caplog.text
     assert "private-account-secret" not in caplog.text
     assert "device_receipt=unconfirmed" in caplog.text
-    assert "subscriptions_acked=1 reads_queued=3 socket_sends=1 replies_received=1" in caplog.text
+    assert "subscriptions_acked=1 reads_queued=4 socket_sends=1 replies_received=1" in caplog.text
     co._on_publish(object(), None, 18, None, None)
     assert co._mqtt_summaries[did]["socket_sends"] == 1
     co._on_connect(co.client, None, None, 0, None)
